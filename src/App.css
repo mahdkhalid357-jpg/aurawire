@@ -2423,3 +2423,46 @@
 .admin-upload-preview button { color: #8870af; font-weight: 800; margin-left: 8px; }
 .admin-picture-action { position: relative; cursor: pointer; padding: 7px 0; }
 .admin-picture-action:has(input:disabled) { opacity: .55; cursor: wait; }
+
+/* LOADING SKELETONS, STOCK HINTS, DISCOUNT BADGE, ADMIN DELETE */
+.skeleton-card { pointer-events: none; }
+.skeleton-media, .skeleton-line {
+    display: block;
+    border-radius: 4px;
+    background: linear-gradient(90deg, #eeedeb 25%, #f6f5f2 50%, #eeedeb 75%);
+    background-size: 200% 100%;
+    animation: skeleton-shimmer 1.3s ease-in-out infinite;
+}
+.skeleton-media { aspect-ratio: .89; }
+.skeleton-line { height: 12px; margin-top: 14px; width: 80%; }
+.skeleton-line.short { width: 40%; margin-top: 20px; }
+.skeleton-line.tiny { width: 28%; }
+@keyframes skeleton-shimmer {
+    from { background-position: 200% 0; }
+    to { background-position: -200% 0; }
+}
+@media (prefers-reduced-motion: reduce) {
+    .skeleton-media, .skeleton-line { animation: none; }
+}
+.price-save {
+    padding: 3px 7px;
+    border-radius: 2px;
+    background: var(--lime);
+    color: #4d5f34;
+    font-size: 10px;
+    font-weight: 850;
+    letter-spacing: .3px;
+}
+.stock-low {
+    margin-top: 8px;
+    color: #b0683f;
+    font-size: 11px;
+    font-weight: 750;
+}
+.table-delete { color: #b0574f; }
+.table-delete.is-armed {
+    padding: 4px 8px;
+    border-radius: 2px;
+    background: #b0574f;
+    color: #fff;
+}

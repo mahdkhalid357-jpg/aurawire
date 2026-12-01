@@ -1,75 +1,65 @@
-# React + TypeScript + Vite
+# AuraWire
 
-This template provides a minimal setup to get React working in Vite with HMR and some ESLint rules.
+An online store for tech accessories (semester project).
 
-Currently, two official plugins are available:
+- **Frontend:** React + TypeScript + Vite (project root)
+- **Backend:** ASP.NET Core 10 Web API with ASP.NET Core Identity (`AuraWire.API/`)
+- **Database:** PostgreSQL via Entity Framework Core (Npgsql)
 
-- [@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react) uses [Oxc](https://oxc.rs)
-- [@vitejs/plugin-react-swc](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react-swc) uses [SWC](https://swc.rs/)
+Features: product catalogue with search, filters and sorting, cart and wishlist, guest and account
+checkout (Cash on Delivery), order tracking, and an admin dashboard for products, photos, stock and orders.
 
-## React Compiler
+## Run locally
 
-The React Compiler is not enabled on this template because of its impact on dev & build performances. To add it, see [this documentation](https://react.dev/learn/react-compiler/installation).
+Requirements: .NET 10 SDK, Node.js 22+, PostgreSQL.
 
-## Expanding the ESLint configuration
+1. Store your local database password (once):
+   ```
+   cd AuraWire.API
+   dotnet user-secrets set "ConnectionStrings:DefaultConnection" "Host=localhost;Port=5432;Database=AuraWireDB;Username=postgres;Password=YOUR_PASSWORD"
+   ```
+2. Start the API (it creates the tables and starter products automatically):
+   ```
+   cd AuraWire.API
+   dotnet run
+   ```
+3. In another terminal, start the frontend from the project root:
+   ```
+   npm install
+   npm run dev
+   ```
+4. Open http://localhost:5173
 
-If you are developing a production application, we recommend updating the configuration to enable type-aware lint rules:
+To create an admin account locally, set `ADMIN_EMAIL` and `ADMIN_PASSWORD` with
+`dotnet user-secrets set` and restart the API.
 
-```js
-export default defineConfig([
-  globalIgnores(['dist']),
-  {
-    files: ['**/*.{ts,tsx}'],
-    extends: [
-      // Other configs...
+## Deploy on Railway
 
-      // Remove tseslint.configs.recommended and replace with this
-      tseslint.configs.recommendedTypeChecked,
-      // Alternatively, use this for stricter rules
-      tseslint.configs.strictTypeChecked,
-      // Optionally, add this for stylistic rules
-      tseslint.configs.stylisticTypeChecked,
+Create one Railway project with three services, all from this GitHub repo:
 
-      // Other configs...
-    ],
-    languageOptions: {
-      parserOptions: {
-        project: ['./tsconfig.node.json', './tsconfig.app.json'],
-        tsconfigRootDir: import.meta.dirname,
-      },
-      // other options...
-    },
-  },
-])
+| Service | Settings |
+|---|---|
+| **PostgreSQL** | Add → Database → PostgreSQL |
+| **API** | Root directory: `/AuraWire.API` (builds with the Dockerfile) |
+| **Web** | Root directory: `/` (builds with `npm run build`, runs `npm start`) |
 
-```
+**API variables**
 
-You can also install [eslint-plugin-react-x](https://npmx.dev/package/eslint-plugin-react-x) and [eslint-plugin-react-dom](https://npmx.dev/package/eslint-plugin-react-dom) for React-specific lint rules:
+| Variable | Value |
+|---|---|
+| `DATABASE_URL` | `${{Postgres.DATABASE_URL}}` |
+| `FRONTEND_URL` | The Web service's public URL, e.g. `https://aurawire-web.up.railway.app` |
+| `ADMIN_EMAIL` | Admin login email |
+| `ADMIN_PASSWORD` | Admin password (8+ chars, upper, lower, number, symbol) |
 
-```js
-// eslint.config.js
-import reactX from 'eslint-plugin-react-x'
-import reactDom from 'eslint-plugin-react-dom'
+Also add a **Volume** to the API service mounted at `/app/wwwroot/uploads` so uploaded
+product photos survive redeploys.
 
-export default defineConfig([
-  globalIgnores(['dist']),
-  {
-    files: ['**/*.{ts,tsx}'],
-    extends: [
-      // Other configs...
-      // Enable lint rules for React
-      reactX.configs['recommended-typescript'],
-      // Enable lint rules for React DOM
-      reactDom.configs.recommended,
-    ],
-    languageOptions: {
-      parserOptions: {
-        project: ['./tsconfig.node.json', './tsconfig.app.json'],
-        tsconfigRootDir: import.meta.dirname,
-      },
-      // other options...
-    },
-  },
-])
+**Web variables**
 
-```
+| Variable | Value |
+|---|---|
+| `VITE_API_URL` | The API service's public URL, e.g. `https://aurawire-api.up.railway.app` |
+
+Generate a public domain for both the API and Web services (Settings → Networking).
+After changing `VITE_API_URL`, redeploy the Web service, because the URL is built into the site.

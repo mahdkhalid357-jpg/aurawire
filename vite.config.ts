@@ -11,4 +11,10 @@ export default defineConfig({
       ignored: ['**/AuraWire.API/**', '**/_backup_sqlserver_migrations/**'],
     },
   },
+  // `npm start` (vite preview) serves the built site on Railway, which provides PORT.
+  preview: {
+    host: true,
+    port: Number(process.env.PORT) || 4173,
+    allowedHosts: true,
+  },
 })

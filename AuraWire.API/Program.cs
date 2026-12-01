@@ -6,17 +6,18 @@ using Microsoft.EntityFrameworkCore;
 
 var builder = WebApplication.CreateBuilder(args);
 
+// Railway tells the app which port to use through the PORT variable.
+var port = Environment.GetEnvironmentVariable("PORT");
+if (!string.IsNullOrEmpty(port))
+    builder.WebHost.UseUrls($"http://0.0.0.0:{port}");
+
 // 1. Controllers
 builder.Services.AddControllers();
 
 // 2. PostgreSQL Database
 builder.Services.AddDbContext<AppDbContext>(options =>
 {
-    options.UseNpgsql(
-        builder.Configuration.GetConnectionString(
-            "DefaultConnection"
-        )
-    );
+    options.UseNpgsql(GetConnectionString(builder.Configuration));
 });
 
 // 3. ASP.NET Core Identity
@@ -40,17 +41,26 @@ builder.Services
 // 4. Authorization
 builder.Services.AddAuthorization();
 
-// 5. CORS for React
+// 5. CORS for React (local dev + the deployed frontend from FRONTEND_URL, comma-separated)
+var allowedOrigins = new List<string>
+{
+    "http://localhost:5173",
+    "http://localhost:5174",
+    "http://127.0.0.1:5173",
+    "http://127.0.0.1:5174",
+    "http://localhost:4173",
+};
+var frontendUrl = builder.Configuration["FRONTEND_URL"];
+if (!string.IsNullOrWhiteSpace(frontendUrl))
+    allowedOrigins.AddRange(frontendUrl
+        .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+        .Select(origin => origin.TrimEnd('/')));
+
 builder.Services.AddCors(options =>
 {
     options.AddPolicy("AuraWireFrontend", policy =>
     {
-        policy.WithOrigins(
-            "http://localhost:5173",
-            "http://localhost:5174",
-            "http://127.0.0.1:5173",
-            "http://127.0.0.1:5174"
-        )
+        policy.WithOrigins(allowedOrigins.ToArray())
         .AllowAnyHeader()
         .AllowAnyMethod();
     });
@@ -67,6 +77,9 @@ builder.Environment.WebRootFileProvider =
     new Microsoft.Extensions.FileProviders.PhysicalFileProvider(webRoot);
 
 var app = builder.Build();
+
+// Create/update the database tables, the admin account and starter products.
+await SeedData.InitializeAsync(app.Services, app.Configuration);
 
 
 // 7. Development con'figuration
@@ -121,3 +134,24 @@ app.MapGet("/api/auth/admin-status", () =>
 
 // 12. Start API
 app.Run();
+
+// Railway's PostgreSQL provides DATABASE_URL (postgresql://user:pass@host:port/db).
+// Locally we use ConnectionStrings:DefaultConnection (user-secrets / appsettings).
+static string GetConnectionString(IConfiguration config)
+{
+    var url = config["DATABASE_URL"];
+    if (string.IsNullOrWhiteSpace(url))
+        return config.GetConnectionString("DefaultConnection")
+            ?? throw new InvalidOperationException("No database connection string configured.");
+
+    var uri = new Uri(url);
+    var credentials = uri.UserInfo.Split(':', 2);
+    return new Npgsql.NpgsqlConnectionStringBuilder
+    {
+        Host = uri.Host,
+        Port = uri.Port > 0 ? uri.Port : 5432,
+        Username = Uri.UnescapeDataString(credentials[0]),
+        Password = credentials.Length > 1 ? Uri.UnescapeDataString(credentials[1]) : "",
+        Database = uri.AbsolutePath.TrimStart('/'),
+    }.ConnectionString;
+}

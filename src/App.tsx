@@ -78,7 +78,15 @@ const fromApiOrder = (order: ApiOrder): Order => ({
   payment: order.paymentMethod,
 })
 
-const API_BASE = 'http://localhost:5085'
+// Set VITE_API_URL on Railway (e.g. https://aurawire-api.up.railway.app). Locally it falls back to the dev API.
+const API_BASE = (import.meta.env.VITE_API_URL || 'http://localhost:5085').replace(/\/+$/, '')
+const SESSION_KEY = 'aurawire-session'
+const expiryFrom = (seconds: number) => Date.now() + seconds * 1000
+// A saved session is reused only if it is valid for at least another minute.
+const savedSession = (): Session | null => {
+  const saved = load<Session | null>(SESSION_KEY, null)
+  return saved?.token && saved.expiresAt > expiryFrom(60) ? saved : null
+}
 const PRODUCTS_API = `${API_BASE}/api/products`
 const categories: Category[] = ['Audio', 'Charging', 'Protection', 'Power', 'Essentials']
 const devices: Device[] = ['All', 'Apple', 'Samsung', 'Google']
@@ -193,8 +201,13 @@ function ProductCard({ product, liked, open, add, toggle }: {
     <div className="product-meta"><span>{product.category}</span><span><Icon name="star" size={13} filled/> {product.rating.toFixed(1)}</span></div>
     <button className="product-title" onClick={() => open(product.id)}>{product.name}</button>
     <p className="product-subtitle">{product.subtitle}</p>
-    <div className="product-price"><strong>{money(product.price)}</strong>{product.oldPrice != null && <del>{money(product.oldPrice)}</del>}</div>
+    <div className="product-price"><strong>{money(product.price)}</strong>{product.oldPrice != null && <del>{money(product.oldPrice)}</del>}{product.oldPrice != null && product.oldPrice > product.price && <span className="price-save">-{Math.round((1 - product.price / product.oldPrice) * 100)}%</span>}</div>
+    {product.stock > 0 && product.stock < 25 && <p className="stock-low">Only {product.stock} left</p>}
   </article>
+}
+
+function SkeletonCard() {
+  return <div className="product-card skeleton-card" aria-hidden="true"><div className="skeleton-media"/><span className="skeleton-line short"/><span className="skeleton-line"/><span className="skeleton-line tiny"/></div>
 }
 
 export default function App() {
@@ -239,10 +252,11 @@ export default function App() {
   const [newImagePreview, setNewImagePreview] = useState('')
   const [newProductBusy, setNewProductBusy] = useState(false)
   const [imageBusyId, setImageBusyId] = useState<number | null>(null)
+  const [deleteArmedId, setDeleteArmedId] = useState<number | null>(null)
+  const searchInput = useRef<HTMLInputElement>(null)
 
   const reloadProducts = useCallback(async (signal?: AbortSignal): Promise<void> => {
     try {
-      setLoading(true)
       const response = await fetch(PRODUCTS_API, { cache: 'no-store', signal })
       if (!response.ok) throw new Error(`Products API returned ${response.status}`)
       const data: unknown = await response.json()
@@ -257,7 +271,7 @@ export default function App() {
     } catch (error) {
       if (signal?.aborted) return
       console.error('Unable to load products:', error)
-      setCatalogError('Cannot connect to AuraWire.API at http://localhost:5085. Please start the backend.')
+      setCatalogError(`Cannot reach the AuraWire API at ${API_BASE}. Please make sure the backend is running.`)
     } finally {
       if (!signal?.aborted) setLoading(false)
     }
@@ -270,6 +284,8 @@ export default function App() {
 
   useEffect(() => {
     const controller = new AbortController()
+    // Async fetch on mount: state is only set after the request resolves.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
     void reloadProducts(controller.signal)
     return () => controller.abort()
   }, [reloadProducts])
@@ -283,7 +299,7 @@ export default function App() {
   useEffect(() => {
     if (!session) return
     const delay = Math.max(0, session.expiresAt - Date.now())
-    const timer = window.setTimeout(() => { setSession(null); setIsAdmin(false); setAdminOrders([]); setOrders([]); setCart(load('aurawire-guest-cart', [])); setWishlist(load('aurawire-guest-wishlist', [])); setProfile(blankProfile); setAdminCheckError(''); setPage('profile'); setNotice('Session expired. Please sign in again.') }, delay)
+    const timer = window.setTimeout(() => { localStorage.removeItem(SESSION_KEY); setSession(null); setIsAdmin(false); setAdminOrders([]); setOrders([]); setCart(load('aurawire-guest-cart', [])); setWishlist(load('aurawire-guest-wishlist', [])); setProfile(blankProfile); setAdminCheckError(''); setPage('profile'); setNotice('Session expired. Please sign in again.') }, delay)
     return () => clearTimeout(timer)
   }, [session])
   useEffect(() => {
@@ -326,6 +342,7 @@ export default function App() {
     window.scrollTo({ top: 0, behavior: 'smooth' })
   }
   function shop(cat: Category | 'All' = 'All') { setCategory(cat); setSearch(''); go('shop') }
+  function openSearch() { shop(); window.setTimeout(() => searchInput.current?.focus(), 350) }
   function openProduct(id: number) {
     const product = products.find(p => p.id === id)
     if (!product) return
@@ -499,6 +516,56 @@ export default function App() {
       return Object.values(body.errors ?? {}).flat()[0] ?? body.detail ?? body.title ?? `HTTP ${response.status}`
     } catch { return `HTTP ${response.status}` }
   }
+  // Loads the signed-in account (used after login and when restoring a saved session on page load).
+  async function startSession(token: string, expiresAt: number, fallbackEmail: string) {
+    const accountResponse = await fetch(`${API_BASE}/api/auth/manage/info`, {
+      headers: { Authorization: `Bearer ${token}` },
+    })
+    if (!accountResponse.ok) throw new Error(await readError(accountResponse))
+    const accountInfo: { email?: string } = await accountResponse.json()
+    const email = accountInfo.email ?? fallbackEmail
+    // Verify Admin membership on the server; email alone never grants admin access.
+    let verifiedAdmin = false
+    let adminError = ''
+    try {
+      const adminResponse = await fetch(`${API_BASE}/api/auth/admin-status`, {
+        headers: { Authorization: `Bearer ${token}` },
+        cache: 'no-store',
+      })
+      if (adminResponse.ok) {
+        const result: { isAdmin?: boolean } = await adminResponse.json()
+        verifiedAdmin = result.isAdmin === true
+      } else if (adminResponse.status !== 403) {
+        adminError = `Admin verification returned HTTP ${adminResponse.status}.`
+      }
+    } catch {
+      adminError = 'Admin verification is unavailable. Check that the API is running.'
+    }
+    const accountData = await fetchAccountData(token, verifiedAdmin)
+    // Set these together so the signed-in user's data never overwrites guest storage.
+    setIsAdmin(verifiedAdmin)
+    setAdminCheckError(adminError)
+    setSession({ email, token, expiresAt })
+    localStorage.setItem(SESSION_KEY, JSON.stringify({ email, token, expiresAt }))
+    setCart(accountData.cart)
+    setWishlist(accountData.wishlist)
+    setOrders(accountData.orders)
+    setAdminOrders(accountData.adminOrders)
+    const savedProfile = load<Profile>(`aurawire-profile:${email}`, blankProfile)
+    setProfile({ ...(savedProfile.name || savedProfile.address ? savedProfile : blankProfile), email })
+  }
+  // Keep the user signed in across page refreshes until the token expires.
+  const sessionRestored = useRef(false)
+  useEffect(() => {
+    if (sessionRestored.current) return
+    sessionRestored.current = true
+    const saved = savedSession()
+    if (!saved) { localStorage.removeItem(SESSION_KEY); return }
+    // Async: account state is only set after the API calls resolve.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    startSession(saved.token, saved.expiresAt, saved.email).catch(() => localStorage.removeItem(SESSION_KEY))
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
   async function submitAuth(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     if (authBusy) return
@@ -518,45 +585,7 @@ export default function App() {
       if (!loginResponse.ok) throw new Error(await readError(loginResponse))
       const tokenResponse: { accessToken?: string; expiresIn?: number } = await loginResponse.json()
       if (!tokenResponse.accessToken) throw new Error('No access token returned from login API')
-      const accountResponse = await fetch(`${API_BASE}/api/auth/manage/info`, {
-        headers: { Authorization: `Bearer ${tokenResponse.accessToken}` },
-      })
-      if (!accountResponse.ok) throw new Error(await readError(accountResponse))
-      const accountInfo: { email?: string } = await accountResponse.json()
-      const email = accountInfo.email ?? credentials.email
-      // Verify Admin membership on the server; email alone never grants admin access.
-      let verifiedAdmin = false
-      let adminError = ''
-      try {
-        const adminResponse = await fetch(`${API_BASE}/api/auth/admin-status`, {
-          method: 'GET',
-          headers: { Authorization: `Bearer ${tokenResponse.accessToken}` },
-          cache: 'no-store',
-        })
-        if (adminResponse.ok) {
-          const result: { isAdmin?: boolean } = await adminResponse.json()
-          verifiedAdmin = result.isAdmin === true
-        } else if (adminResponse.status === 404) {
-          adminError = 'Admin verification API is missing. Add /api/auth/admin-status to Program.cs, then restart the backend.'
-        } else if (adminResponse.status !== 403) {
-          adminError = `Admin verification returned HTTP ${adminResponse.status}.`
-        }
-      } catch {
-        adminError = 'Admin verification is unavailable. Check that AuraWire.API is running.'
-      }
-      setIsAdmin(verifiedAdmin)
-      setAdminCheckError(adminError)
-      const accountData = await fetchAccountData(tokenResponse.accessToken, verifiedAdmin)
-      // Set these together so the signed-in user's data never overwrites guest storage.
-      setSession({ email, token: tokenResponse.accessToken, expiresAt: Date.now() + (tokenResponse.expiresIn ?? 3600) * 1000 })
-      setCart(accountData.cart)
-      setWishlist(accountData.wishlist)
-      setOrders(accountData.orders)
-      setAdminOrders(accountData.adminOrders)
-      const savedProfile = load<Profile>(`aurawire-profile:${email}`, blankProfile)
-      const legacyProfile = load<Profile>('aurawire-refined-profile', blankProfile)
-      const matchingOldProfile = legacyProfile.email.toLowerCase() === email.toLowerCase()
-      setProfile({ ...(savedProfile.name || savedProfile.address ? savedProfile : matchingOldProfile ? legacyProfile : blankProfile), email })
+      await startSession(tokenResponse.accessToken, expiryFrom(tokenResponse.expiresIn ?? 3600), credentials.email)
       setAuthPassword('')
       notify(authMode === 'register' ? 'Account created successfully!' : 'Welcome back!')
       go('profile')
@@ -565,6 +594,7 @@ export default function App() {
     } finally { setAuthBusy(false) }
   }
   function logout() {
+    localStorage.removeItem(SESSION_KEY)
     setSession(null)
     setIsAdmin(false)
     setAdminOrders([])
@@ -688,9 +718,22 @@ export default function App() {
     }
   }
 
-  const cards = (items: Product[]) => <div className="product-grid">{items.map(p =>
-    <ProductCard key={p.id} product={p} liked={wishlist.includes(p.id)} open={openProduct} add={addToCart} toggle={toggleWish}/>
-  )}</div>
+  // Two-step delete: the first click arms the button, the second click deletes.
+  async function deleteProduct(id: number) {
+    if (!session || !isAdmin) return
+    if (deleteArmedId !== id) { setDeleteArmedId(id); return }
+    setDeleteArmedId(null)
+    try {
+      await apiRequest(`/api/products/${id}`, session.token, { method: 'DELETE' })
+      await reloadProducts()
+      notify('Product deleted')
+    } catch (error) { notify(error instanceof Error ? error.message : 'Unable to delete product') }
+  }
+
+  const cards = (items: Product[], skeletons = 4) => <div className="product-grid">{items.length === 0 && loading
+    ? Array.from({ length: skeletons }, (_, index) => <SkeletonCard key={index}/>)
+    : items.map(p => <ProductCard key={p.id} product={p} liked={wishlist.includes(p.id)} open={openProduct} add={addToCart} toggle={toggleWish}/>)
+  }</div>
   const heading = (eyebrow: string, title: string, description: string) => <div className="page-heading"><span className="eyebrow">{eyebrow}</span><h1>{title}</h1><p>{description}</p></div>
   const empty = (title: string, description: string) => <div className="empty-state"><div className="empty-icon"><Icon name="spark" size={30}/></div><h2>{title}</h2><p>{description}</p><button className="btn btn-dark" onClick={() => shop()}>Explore the collection <Icon name="arrow" size={17}/></button></div>
   const summary = <div className="summary"><span className="eyebrow">THE DETAILS</span><h3>Order summary</h3><div><span>Subtotal ({cartCount} items)</span><strong>{money(subtotal)}</strong></div><div><span>Delivery</span><strong>{shipping ? money(shipping) : 'Complimentary'}</strong></div><div className="summary-total"><span>Total</span><strong>{money(total)}</strong></div><p>Free delivery on orders above Rs. 6,000.</p><div className="safe-note"><Icon name="shield" size={17}/> Cash on Delivery · no payment charged online</div></div>
@@ -708,7 +751,7 @@ export default function App() {
         <button onClick={() => shop('Essentials')}>Essentials</button>
       </nav>
       <div className="nav-actions">
-        <button className="icon-btn search-icon" onClick={() => shop()} aria-label="Search"><Icon name="search"/></button>
+        <button className="icon-btn search-icon" onClick={openSearch} aria-label="Search"><Icon name="search"/></button>
         <button className="icon-btn account-icon" onClick={() => go('profile')} aria-label="Account"><Icon name="user"/>{session && <span className="auth-online"/>}</button>
         <button className="icon-btn" onClick={() => go('wishlist')} aria-label="Wishlist"><Icon name="heart"/>{wishlist.length > 0 && <i>{wishlist.length}</i>}</button>
         <button className="bag-button" onClick={() => setDrawer(true)}><Icon name="bag" size={19}/> Bag ({cartCount})</button>
@@ -716,8 +759,7 @@ export default function App() {
     </div></header>
 
     <main>
-      {catalogError && <div className="container" role="alert"><p className="demo-alert">{catalogError} <button onClick={() => void reloadProducts()}>Retry</button></p></div>}
-      {loading && <div className="container"><p>Loading the AuraWire collection...</p></div>}
+      {catalogError && <div className="container" role="alert"><p className="demo-alert">{catalogError} <button onClick={() => { setLoading(true); void reloadProducts() }}>Retry</button></p></div>}
 
       {page === 'home' && <>
         <section className="hero">
@@ -747,10 +789,10 @@ export default function App() {
 
       {page === 'shop' && <section className="section container inner-page">
         {heading('THE COMPLETE EDIT', 'Find your next favourite.', 'Beautifully considered accessories for every side of your day.')}
-        <div className="shop-toolbar"><label className="search-field"><Icon name="search" size={19}/><input value={search} onChange={e => setSearch(e.target.value)} placeholder="Search products or categories..."/></label><select aria-label="Sort products" value={sort} onChange={e => setSort(e.target.value)}><option value="featured">Featured</option><option value="low">Price: low to high</option><option value="high">Price: high to low</option><option value="rating">Top rated</option><option value="new">Newest</option></select></div>
+        <div className="shop-toolbar"><label className="search-field"><Icon name="search" size={19}/><input ref={searchInput} type="search" value={search} onChange={e => setSearch(e.target.value)} placeholder="Search products or categories..."/></label><select aria-label="Sort products" value={sort} onChange={e => setSort(e.target.value)}><option value="featured">Featured</option><option value="low">Price: low to high</option><option value="high">Price: high to low</option><option value="rating">Top rated</option><option value="new">Newest</option></select></div>
         <div className="filter-pills">{(['All', ...categories] as (Category | 'All')[]).map(c => <button key={c} className={category === c ? 'selected' : ''} onClick={() => setCategory(c)}>{c === 'All' ? 'All products' : c}</button>)}</div>
         <div className="shop-results"><span><Icon name="filter" size={16}/> {shopProducts.length} products</span><div>{devices.map(d => <button key={d} className={device === d ? 'selected' : ''} onClick={() => setDevice(d)}>{d === 'All' ? 'All devices' : d}</button>)}</div></div>
-        {shopProducts.length ? cards(shopProducts) : empty('Nothing like that yet.', 'Try a different search or category.')}
+        {shopProducts.length || loading ? cards(shopProducts, 8) : empty('Nothing like that yet.', 'Try a different search or category.')}
       </section>}
 
       {page === 'product' && selected && <section className="section container inner-page">
@@ -791,7 +833,7 @@ export default function App() {
         {heading('YOUR AURAWIRE ACCOUNT', 'Your space.', 'Sign in or create an account to continue.')}
         <div className="auth-layout"><div className="auth-story"><span className="eyebrow">A LITTLE MORE PERSONAL</span><h2>Good things<br/><em>start here.</em></h2><p>Your products, your picks, your everyday edit. Sign in to see your account.</p><div className="auth-story-foot"><Icon name="shield" size={22}/> Secured with ASP.NET Core Identity</div></div>
           <div className="auth-panel"><span className="eyebrow">AURAWIRE ACCOUNT</span><h2>{authMode === 'login' ? 'Welcome back.' : 'Join AuraWire.'}</h2><p>{authMode === 'login' ? 'Sign in to access your account.' : 'Create an account in a few seconds.'}</p><div className="auth-tabs" role="group" aria-label="Login or register"><button type="button" className={authMode === 'login' ? 'active' : ''} onClick={() => { setAuthMode('login'); setAuthError('') }}>Sign in</button><button type="button" className={authMode === 'register' ? 'active' : ''} onClick={() => { setAuthMode('register'); setAuthError('') }}>Create account</button></div>
-            <form className="auth-form" onSubmit={submitAuth}><label>Email address<input required type="email" autoComplete="email" placeholder="you@example.com" value={authEmail} onChange={e => setAuthEmail(e.target.value)}/></label><label>Password<input required type="password" autoComplete={authMode === 'register' ? 'new-password' : 'current-password'} minLength={authMode === 'register' ? 8 : undefined} placeholder="Enter password" value={authPassword} onChange={e => setAuthPassword(e.target.value)}/></label>{authMode === 'register' && <small className="auth-help">Use 8+ characters, uppercase, lowercase, a number and a special character.</small>}{authError && <p className="auth-error" role="alert">{authError}</p>}<button className="btn btn-dark auth-submit" disabled={authBusy} type="submit">{authBusy ? 'Please wait...' : authMode === 'login' ? 'Sign in' : 'Create account'} <Icon name="arrow" size={17}/></button><p className="auth-footnote">Signed-in cart, wishlist and orders use the database. Guest selections stay in this browser and do not automatically transfer when you log in. Refreshing the page signs you out.</p></form>
+            <form className="auth-form" onSubmit={submitAuth}><label>Email address<input required type="email" autoComplete="email" placeholder="you@example.com" value={authEmail} onChange={e => setAuthEmail(e.target.value)}/></label><label>Password<input required type="password" autoComplete={authMode === 'register' ? 'new-password' : 'current-password'} minLength={authMode === 'register' ? 8 : undefined} placeholder="Enter password" value={authPassword} onChange={e => setAuthPassword(e.target.value)}/></label>{authMode === 'register' && <small className="auth-help">Use 8+ characters, uppercase, lowercase, a number and a special character.</small>}{authError && <p className="auth-error" role="alert">{authError}</p>}<button className="btn btn-dark auth-submit" disabled={authBusy} type="submit">{authBusy ? 'Please wait...' : authMode === 'login' ? 'Sign in' : 'Create account'} <Icon name="arrow" size={17}/></button><p className="auth-footnote">Signed-in cart, wishlist and orders use the database. Guest selections stay in this browser and do not automatically transfer when you log in.</p></form>
           </div>
         </div>
       </section>)}
@@ -801,13 +843,13 @@ export default function App() {
         <div className="admin-warning"><Icon name="shield" size={20}/> Admin access is server verified. Testing only; configure production payments and security before public deployment.</div>
         <div className="stats-grid"><div><small>PRODUCTS</small><strong>{products.length}</strong><span>In the database</span></div><div><small>ORDERS</small><strong>{adminOrders.length}</strong><span>In the database</span></div><div><small>ORDER VALUE</small><strong>{money(adminOrders.reduce((sum, order) => sum + order.total, 0))}</strong><span>Database order totals</span></div><div><small>LOW STOCK</small><strong>{products.filter(p => p.stock < 25).length}</strong><span>Under 25 units</span></div></div>
         <section className="admin-panel"><div className="admin-panel-heading"><div><span className="eyebrow">CATALOG MANAGEMENT</span><h2>Products</h2></div></div><form className="admin-add" onSubmit={addNewProduct}><input required placeholder="Product name" aria-label="Product name" value={newName} onChange={e => setNewName(e.target.value)}/><select value={newCategory} aria-label="Product category" onChange={e => setNewCategory(e.target.value as Category)}>{categories.map(cat => <option key={cat}>{cat}</option>)}</select><input required type="number" min="1" placeholder="Price" aria-label="Price" value={newPrice} onChange={e => setNewPrice(e.target.value)}/><input required type="number" min="0" placeholder="Stock" aria-label="Stock" value={newStock} onChange={e => setNewStock(e.target.value)}/><label className="admin-photo-picker"><Icon name="plus" size={16}/>{newImageFile ? newImageFile.name : 'Choose product picture *'}<input ref={newImageInput} type="file" accept="image/jpeg,image/png,image/webp" disabled={newProductBusy} aria-label="Upload new product picture" onChange={event => chooseNewProductPicture(event.currentTarget.files?.[0] ?? null)}/></label><button className="btn btn-dark" disabled={newProductBusy || !newImageFile} type="submit"><Icon name="plus" size={16}/>{newProductBusy ? 'Saving...' : 'Add product'}</button>{newImagePreview && <div className="admin-upload-preview"><img src={newImagePreview} alt="New product picture preview"/><span>Selected picture ready to upload</span><button type="button" onClick={() => chooseNewProductPicture(null)}>Remove</button></div>}</form>
-          <div className="table-scroll"><table><thead><tr><th>PRODUCT</th><th>CATEGORY</th><th>PRICE</th><th>STOCK</th><th>MANAGE</th></tr></thead><tbody>{products.map(p => <tr key={p.id}><td><div className="table-product"><Photo src={p.image} alt={p.name}/><div><strong>{p.name}</strong><small>#{p.id}</small></div></div></td><td>{p.category}</td><td>{adminEdit === p.id ? <input className="table-input" type="number" value={adminPrice} onChange={e => setAdminPrice(e.target.value)}/> : money(p.price)}</td><td>{adminEdit === p.id ? <input className="table-input" type="number" value={adminStock} onChange={e => setAdminStock(e.target.value)}/> : p.stock}</td><td>{adminEdit === p.id ? <><button className="table-action" onClick={() => void updateInventory(p.id)}>Save</button><button className="table-action" onClick={() => setAdminEdit(null)}>Cancel</button></> : <button className="table-action" onClick={() => { setAdminEdit(p.id); setAdminPrice(String(p.price)); setAdminStock(String(p.stock)) }}><Icon name="edit" size={15}/> Edit</button>}<label className="table-action admin-picture-action">{imageBusyId === p.id ? 'Uploading...' : 'Change photo'}<input type="file" accept="image/jpeg,image/png,image/webp" disabled={imageBusyId !== null} aria-label={`Change ${p.name} picture`} onChange={event => { const file = event.currentTarget.files?.[0]; if (file) void changeProductPicture(p.id, file); event.currentTarget.value = '' }}/></label></td></tr>)}</tbody></table></div>
+          <div className="table-scroll"><table><thead><tr><th>PRODUCT</th><th>CATEGORY</th><th>PRICE</th><th>STOCK</th><th>MANAGE</th></tr></thead><tbody>{products.map(p => <tr key={p.id}><td><div className="table-product"><Photo src={p.image} alt={p.name}/><div><strong>{p.name}</strong><small>#{p.id}</small></div></div></td><td>{p.category}</td><td>{adminEdit === p.id ? <input className="table-input" type="number" value={adminPrice} onChange={e => setAdminPrice(e.target.value)}/> : money(p.price)}</td><td>{adminEdit === p.id ? <input className="table-input" type="number" value={adminStock} onChange={e => setAdminStock(e.target.value)}/> : p.stock}</td><td>{adminEdit === p.id ? <><button className="table-action" onClick={() => void updateInventory(p.id)}>Save</button><button className="table-action" onClick={() => setAdminEdit(null)}>Cancel</button></> : <button className="table-action" onClick={() => { setAdminEdit(p.id); setAdminPrice(String(p.price)); setAdminStock(String(p.stock)) }}><Icon name="edit" size={15}/> Edit</button>}<label className="table-action admin-picture-action">{imageBusyId === p.id ? 'Uploading...' : 'Change photo'}<input type="file" accept="image/jpeg,image/png,image/webp" disabled={imageBusyId !== null} aria-label={`Change ${p.name} picture`} onChange={event => { const file = event.currentTarget.files?.[0]; if (file) void changeProductPicture(p.id, file); event.currentTarget.value = '' }}/></label><button className={`table-action table-delete ${deleteArmedId === p.id ? 'is-armed' : ''}`} onClick={() => void deleteProduct(p.id)} onBlur={() => setDeleteArmedId(null)}><Icon name="trash" size={15}/> {deleteArmedId === p.id ? 'Confirm delete' : 'Delete'}</button></td></tr>)}</tbody></table></div>
         </section>
         <section className="admin-panel"><div className="admin-panel-heading"><div><span className="eyebrow">ORDER MANAGEMENT</span><h2>Orders</h2></div></div>{adminOrders.length ? <div className="table-scroll"><table><thead><tr><th>ORDER</th><th>CUSTOMER</th><th>VALUE</th><th>STATUS</th></tr></thead><tbody>{adminOrders.map(order => <tr key={order.id}><td>{order.id}</td><td>{order.name}</td><td>{money(order.total)}</td><td><select value={order.status} onChange={e => void updateOrderStatus(order.id, e.target.value as OrderStatus)}>{statuses.map(status => <option key={status}>{status}</option>)}</select></td></tr>)}</tbody></table></div> : <div className="admin-empty">No database orders yet.</div>}</section>
       </section>}
     </main>
 
-    <footer className="footer"><div className="container footer-grid"><div className="footer-brand"><button className="brand" onClick={() => go('home')}><span className="brand-mark">a<span>.</span></span><span className="brand-text">aura<span>wire</span><small>THE EVERYDAY EDIT</small></span></button><h2>Good design.<br/><em>Great everyday.</em></h2><p>Thoughtfully selected technology and accessories for the way you live.</p></div><div className="footer-links"><h4>EXPLORE</h4><button onClick={() => shop()}>Shop all</button>{categories.map(cat => <button key={cat} onClick={() => shop(cat)}>{cat}</button>)}</div><div className="footer-links"><h4>YOUR AURAWIRE</h4><button onClick={() => go('profile')}>My profile</button><button onClick={() => go('wishlist')}>Saved items</button><button onClick={() => go('orders')}>Track orders</button>{isAdmin && <button onClick={() => go('admin')}>Admin dashboard</button>}</div><div className="footer-news"><h4>STAY IN THE LOOP</h4><p>Just the interesting stuff — new arrivals, fresh ideas and better essentials.</p><form onSubmit={event => { event.preventDefault(); notify('Newsletter is a demo feature') }}><input type="email" placeholder="Email address" required aria-label="Footer newsletter email"/><button type="submit" aria-label="Subscribe"><Icon name="arrow" size={18}/></button></form></div></div><div className="container footer-bottom"><span>© {new Date().getFullYear()} AURAWIRE. DEVELOPMENT DEMO.</span><span>REFERENCE PHOTOGRAPHY · LOCAL DATA</span><span>MADE TO FEEL DIFFERENT.</span></div></footer>
+    <footer className="footer"><div className="container footer-grid"><div className="footer-brand"><button className="brand" onClick={() => go('home')}><span className="brand-mark">a<span>.</span></span><span className="brand-text">aura<span>wire</span><small>THE EVERYDAY EDIT</small></span></button><h2>Good design.<br/><em>Great everyday.</em></h2><p>Thoughtfully selected technology and accessories for the way you live.</p></div><div className="footer-links"><h4>EXPLORE</h4><button onClick={() => shop()}>Shop all</button>{categories.map(cat => <button key={cat} onClick={() => shop(cat)}>{cat}</button>)}</div><div className="footer-links"><h4>YOUR AURAWIRE</h4><button onClick={() => go('profile')}>My profile</button><button onClick={() => go('wishlist')}>Saved items</button><button onClick={() => go('orders')}>Track orders</button>{isAdmin && <button onClick={() => go('admin')}>Admin dashboard</button>}</div><div className="footer-news"><h4>STAY IN THE LOOP</h4><p>Just the interesting stuff — new arrivals, fresh ideas and better essentials.</p><form onSubmit={event => { event.preventDefault(); notify('Newsletter is a demo feature') }}><input type="email" placeholder="Email address" required aria-label="Footer newsletter email"/><button type="submit" aria-label="Subscribe"><Icon name="arrow" size={18}/></button></form></div></div><div className="container footer-bottom"><span>© {new Date().getFullYear()} AURAWIRE. DEVELOPMENT DEMO.</span><span>PHOTOGRAPHY VIA UNSPLASH</span><span>MADE TO FEEL DIFFERENT.</span></div></footer>
 
     {drawer && <div className="drawer-layer"><button className="drawer-backdrop" onClick={() => setDrawer(false)} aria-label="Close shopping bag"/><aside className="cart-drawer" role="dialog" aria-modal="true" aria-label="Shopping bag"><div className="drawer-head"><div><span className="eyebrow">YOUR SELECTION</span><h2>Shopping bag <span>({cartCount})</span></h2></div><button className="drawer-close" onClick={() => setDrawer(false)} aria-label="Close bag"><Icon name="x" size={22}/></button></div>{detailedCart.length ? <><div className="drawer-items">{detailedCart.map(({ line, product }) => <div className="drawer-item" key={`${line.id}-${line.color}`}><Photo src={product.image} alt={product.name}/><div><strong>{product.name}</strong><small>{line.color}</small><span>{money(product.price)}</span><div className="drawer-qty"><button aria-label="Decrease" onClick={() => changeQty(line.id, line.color, -1)}><Icon name="minus" size={14}/></button>{line.qty}<button aria-label="Increase" onClick={() => changeQty(line.id, line.color, 1)}><Icon name="plus" size={14}/></button></div></div><button className="remove-item" aria-label="Remove item" onClick={() => void setCartQuantity(line.id, line.color, 0)}><Icon name="trash" size={17}/></button></div>)}</div><div className="drawer-bottom"><div><span>Subtotal</span><strong>{money(subtotal)}</strong></div><p>{shipping ? `Delivery: ${money(shipping)}` : 'Complimentary delivery unlocked'}</p><button className="btn btn-dark" onClick={() => go('checkout')}>Continue to checkout <Icon name="arrow" size={18}/></button><button className="drawer-continue" onClick={() => setDrawer(false)}>Continue shopping</button></div></> : <div className="drawer-empty"><Icon name="bag" size={32}/><h3>Your bag is waiting.</h3><p>A few good choices are all it takes.</p><button className="btn btn-dark" onClick={() => shop()}>Explore products <Icon name="arrow" size={17}/></button></div>}</aside></div>}
     {notice && <div className="toast" role="status"><Icon name="check" size={17}/>{notice}<button aria-label="Dismiss notification" onClick={() => setNotice('')}><Icon name="x" size={17}/></button></div>}
