@@ -54,7 +54,9 @@ var frontendUrl = builder.Configuration["FRONTEND_URL"];
 if (!string.IsNullOrWhiteSpace(frontendUrl))
     allowedOrigins.AddRange(frontendUrl
         .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
-        .Select(origin => origin.TrimEnd('/')));
+        .Select(NormalizeOrigin)
+        .Where(origin => origin.Length > 0));
+Console.WriteLine($"CORS allowed origins: {string.Join(", ", allowedOrigins)}");
 
 builder.Services.AddCors(options =>
 {
@@ -134,6 +136,15 @@ app.MapGet("/api/auth/admin-status", () =>
 
 // 12. Start API
 app.Run();
+
+// Turns values like "pretty-site.up.railway.app/" or "\"https://x.app\"" into "https://x.app".
+static string NormalizeOrigin(string value)
+{
+    var origin = value.Trim().Trim('"', '\'').Trim().TrimEnd('/').ToLowerInvariant();
+    if (origin.Length > 0 && !origin.StartsWith("http://") && !origin.StartsWith("https://"))
+        origin = "https://" + origin;
+    return origin;
+}
 
 // Railway's PostgreSQL provides DATABASE_URL (postgresql://user:pass@host:port/db).
 // Locally we use ConnectionStrings:DefaultConnection (user-secrets / appsettings).
