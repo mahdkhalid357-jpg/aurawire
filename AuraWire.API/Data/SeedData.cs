@@ -61,8 +61,8 @@ public static class SeedData
         Compatibility = compatibility, Description = description,
     };
 
-    private static IEnumerable<Product> StarterProducts() =>
-    [
+    private static IEnumerable<Product> StarterProducts() => new List<Product>
+    {
         P("Studio One", "Audio", "Wireless over-ear headphones", 18999, 22999, "photo-1505740106531-4243f3831c78", "BESTSELLER", 40, 4.8,
           "Bluetooth 5.3 - works with iPhone, Samsung Galaxy and Google Pixel", "Rich, balanced sound with soft memory-foam cushions and up to 40 hours of battery life."),
         P("Halo Headphones", "Audio", "Noise-cancelling headphones", 24999, null, "photo-1618366712010-f4ae9c647dcb", "NEW", 25, 4.9,
@@ -95,5 +95,5 @@ public static class SeedData
           "USB-C and Bluetooth - works with iPad, Mac, Windows and Android", "A 65% layout with satisfying keys and multi-device switching."),
         P("Arc Stand", "Accessories", "Aluminium laptop stand", 5999, 6999, "photo-1618410320928-25228d811631", null, 35, 4.6,
           "Laptops from 11 to 16 inches", "Raises your screen to eye level for a cleaner, more comfortable desk setup."),
-    ];
+    };
 }
