@@ -89,7 +89,7 @@ const heroImage = image('photo-1505740106531-4243f3831c78', 1400)
 const editorialImage = image('photo-1645781157706-0d26c38a7458', 1400)
 const blankProfile: Profile = { name: '', email: '', phone: '', address: '', city: '' }
 
-// Styling-only catalogue metadata. Prices, names, stock and IDs come from SQL Server.
+// Styling-only catalogue metadata. Prices, names, stock and IDs come from the database.
 const looks: Record<string, { tone: string; colors: string[]; features: string[]; photo?: string }> = {
   'Studio One': { tone: 'lilac', colors: ['Graphite', 'Ivory', 'Sand'], features: ['Wireless connection', 'Soft ear cushions', 'Built-in microphone'], photo: 'photo-1505740106531-4243f3831c78' },
   'Pulse Buds': { tone: 'peach', colors: ['Black', 'White'], features: ['Charging case', 'Touch controls', 'Wireless audio'] },
@@ -273,7 +273,7 @@ export default function App() {
     void reloadProducts(controller.signal)
     return () => controller.abort()
   }, [reloadProducts])
-  // Browser storage is for guests ONLY. Signed-in cart/wishlist/orders use SQL Server.
+  // Browser storage is for guests ONLY. Signed-in cart/wishlist/orders use the database.
   useEffect(() => { if (!session) localStorage.setItem('aurawire-guest-cart', JSON.stringify(cart)) }, [cart, session])
   useEffect(() => { if (!session) localStorage.setItem('aurawire-guest-wishlist', JSON.stringify(wishlist)) }, [wishlist, session])
   useEffect(() => {
@@ -368,14 +368,14 @@ export default function App() {
   async function toggleWish(id: number) {
     if (!session) {
       setWishlist(previous => previous.includes(id) ? previous.filter(value => value !== id) : [...previous, id])
-      notify('Saved locally. Sign in to save a wishlist in SQL Server.')
+      notify('Saved locally. Sign in to save a wishlist in the database.')
       return
     }
     try {
       const liked = wishlist.includes(id)
       await apiRequest(`/api/wishlist/${id}`, session.token, { method: liked ? 'DELETE' : 'PUT' })
       setWishlist(previous => liked ? previous.filter(value => value !== id) : [...previous, id])
-      notify(liked ? 'Removed from your wishlist' : 'Saved to your SQL wishlist')
+      notify(liked ? 'Removed from your wishlist' : 'Saved to your wishlist')
     } catch (error) { notify(error instanceof Error ? error.message : 'Wishlist update failed') }
   }
   function quantityInCart(id: number) { return cart.filter(item => item.id === id).reduce((sum, item) => sum + item.qty, 0) }
@@ -435,13 +435,13 @@ export default function App() {
       }
       let response: Response
       if (session) {
-        // Signed-in checkout uses the account's SQL Server cart.
+        // Signed-in checkout uses the account's saved cart.
         response = await apiRequest('/api/orders', session.token, {
           method: 'POST',
           body: JSON.stringify(details),
         })
       } else {
-        // Guest checkout sends guest cart lines; the API looks up prices in SQL Server.
+        // Guest checkout sends guest cart lines; the API looks up prices in the database.
         response = await fetch(`${API_BASE}/api/orders/guest`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -473,7 +473,7 @@ export default function App() {
       }
       void reloadProducts()
       go('orders')
-      notify(`Order AW-${created.id} saved in SQL Server. Keep your order number. Cash on Delivery.`)
+      notify(`Order AW-${created.id} saved in the database. Keep your order number. Cash on Delivery.`)
     } catch (error) {
       notify(error instanceof Error ? error.message : 'Checkout failed')
     } finally {
@@ -489,7 +489,7 @@ export default function App() {
       })
       setAdminOrders(previous => previous.map(order => order.id === id ? { ...order, status } : order))
       setOrders(previous => previous.map(order => order.id === id ? { ...order, status } : order))
-      notify('Order status updated in SQL Server')
+      notify('Order status updated in the database')
     } catch (error) { notify(error instanceof Error ? error.message : 'Unable to update status') }
   }
 
@@ -597,7 +597,7 @@ export default function App() {
       if (!response.ok) throw new Error(`HTTP ${response.status}`)
       await reloadProducts()
       setAdminEdit(null)
-      notify('Inventory updated in SQL Server')
+      notify('Inventory updated in the database')
     } catch (error) { console.error(error); notify('Inventory update failed. Check the backend controller.') }
   }
   // Supports initial product photos and changing a saved product's photo.
@@ -640,7 +640,7 @@ export default function App() {
     try {
       await uploadProductImage(file, id)
       await reloadProducts()
-      notify('Product picture updated in SQL Server')
+      notify('Product picture updated in the database')
     } catch (error) {
       notify(error instanceof Error ? error.message : 'Unable to update product picture')
     } finally {
@@ -679,7 +679,7 @@ export default function App() {
       setNewName(''); setNewPrice(''); setNewStock('')
       setNewImageFile(null); setNewImagePreview('')
       if (newImageInput.current) newImageInput.current.value = ''
-      notify('Product and picture saved to SQL Server')
+      notify('Product and picture saved to the database')
     } catch (error) {
       console.error(error)
       notify(error instanceof Error ? error.message : 'Failed to add product')
@@ -693,7 +693,7 @@ export default function App() {
   )}</div>
   const heading = (eyebrow: string, title: string, description: string) => <div className="page-heading"><span className="eyebrow">{eyebrow}</span><h1>{title}</h1><p>{description}</p></div>
   const empty = (title: string, description: string) => <div className="empty-state"><div className="empty-icon"><Icon name="spark" size={30}/></div><h2>{title}</h2><p>{description}</p><button className="btn btn-dark" onClick={() => shop()}>Explore the collection <Icon name="arrow" size={17}/></button></div>
-  const summary = <div className="summary"><span className="eyebrow">THE DETAILS</span><h3>Order summary</h3><div><span>Subtotal ({cartCount} items)</span><strong>{money(subtotal)}</strong></div><div><span>Delivery</span><strong>{shipping ? money(shipping) : 'Complimentary'}</strong></div><div className="summary-total"><span>Total</span><strong>{money(total)}</strong></div><p>Free delivery on orders above Rs. 6,000.</p><div className="safe-note"><Icon name="shield" size={17}/> SQL order · no payment charged online</div></div>
+  const summary = <div className="summary"><span className="eyebrow">THE DETAILS</span><h3>Order summary</h3><div><span>Subtotal ({cartCount} items)</span><strong>{money(subtotal)}</strong></div><div><span>Delivery</span><strong>{shipping ? money(shipping) : 'Complimentary'}</strong></div><div className="summary-total"><span>Total</span><strong>{money(total)}</strong></div><p>Free delivery on orders above Rs. 6,000.</p><div className="safe-note"><Icon name="shield" size={17}/> Cash on Delivery · no payment charged online</div></div>
 
   return <div className="site">
     <header className="header"><div className="container nav-inner">
@@ -773,33 +773,33 @@ export default function App() {
           <h3>01 / YOUR CONTACT</h3><div className="form-grid"><label>Full name<input required value={profile.name} onChange={e => setProfile(p => ({ ...p, name: e.target.value }))} placeholder="Your name"/></label><label>Email<input type="email" required value={profile.email} onChange={e => setProfile(p => ({ ...p, email: e.target.value }))} placeholder="you@example.com"/></label><label>Phone<input required value={profile.phone} onChange={e => setProfile(p => ({ ...p, phone: e.target.value }))} placeholder="03XX XXXXXXX"/></label></div>
           <h3>02 / DELIVERY ADDRESS</h3><div className="form-grid"><label className="full-field">Street address<input required value={profile.address} onChange={e => setProfile(p => ({ ...p, address: e.target.value }))} placeholder="House, street, area"/></label><label>City<input required value={profile.city} onChange={e => setProfile(p => ({ ...p, city: e.target.value }))} placeholder="City"/></label></div>
           <h3>03 / PAYMENT METHOD</h3><div className="payment-options">{['Cash on Delivery', 'Online Payment (Demo)'].map(method => <label key={method} className={payment === method ? 'selected' : ''}><input type="radio" disabled={method !== 'Cash on Delivery'} checked={payment === method} onChange={() => setPayment(method)}/>{method}</label>)}</div>
-          <p className="demo-alert"><Icon name="shield" size={20}/> {session ? 'Your account order will be saved in SQL Server.' : 'Guest checkout: No account required. Save your order number after placing the order.'} Cash on Delivery only; no online payment is processed.</p><button className="btn btn-dark checkout-submit" type="submit" disabled={checkoutBusy}>{checkoutBusy ? 'Placing order...' : 'Place Cash on Delivery order'} — {money(total)} <Icon name="arrow" size={18}/></button>
+          <p className="demo-alert"><Icon name="shield" size={20}/> {session ? 'Your account order will be saved in the database.' : 'Guest checkout: No account required. Save your order number after placing the order.'} Cash on Delivery only; no online payment is processed.</p><button className="btn btn-dark checkout-submit" type="submit" disabled={checkoutBusy}>{checkoutBusy ? 'Placing order...' : 'Place Cash on Delivery order'} — {money(total)} <Icon name="arrow" size={18}/></button>
         </form>{summary}</div> : empty('Your bag is empty.', 'Discover a few favourites before checking out.')}
       </section>}
 
       {page === 'orders' && <section className="section container inner-page">
-        {heading('YOUR ORDER HISTORY', session ? 'On its way.' : 'Order received.', session ? 'Orders saved securely in your SQL Server account.' : 'Guest order confirmed. Save your order number; guest history will disappear when you refresh.')}
+        {heading('YOUR ORDER HISTORY', session ? 'On its way.' : 'Order received.', session ? 'Orders saved securely in your account.' : 'Guest order confirmed. Save your order number; guest history will disappear when you refresh.')}
         {orders.length ? <div className="orders-list">{orders.map(order => <article className="order-card" key={order.id}><div className="order-top"><div><span className="eyebrow">ORDER {order.id}</span><h3>{order.date}</h3><p>{order.name} · {order.payment}</p></div><span className="status-chip">{order.status}</span></div><div className="progress-track">{statuses.map((status, index) => <div key={status} className={statuses.indexOf(order.status) >= index ? 'complete' : ''}><span><Icon name="check" size={13}/></span><small>{status}</small></div>)}</div><div className="order-items">{order.items.map((line, index) => <span key={`${order.id}-${index}`}>{products.find(p => p.id === line.id)?.name ?? 'Accessory'} × {line.qty}</span>)}</div><div className="order-bottom"><span>{order.address}</span><strong>{money(order.total)}</strong></div></article>)}</div> : empty('No orders yet.', session ? 'Place a Cash on Delivery order to see it here.' : 'You can check out as a guest without creating an account.')}
       </section>}
 
       {page === 'profile' && (session ? <section className="section container inner-page">
         {heading('YOUR SPACE', 'Your account.', 'Your login is verified using ASP.NET Core Identity.')}
         <div className="profile-layout"><aside className="profile-sidebar"><div className="profile-avatar"><Icon name="user" size={30}/></div><h3>{profile.name || 'Hello there.'}</h3><p>{session.email}</p>{isAdmin && <button onClick={() => go('admin')}><Icon name="shield" size={17}/> Admin dashboard <Icon name="chevron" size={16}/></button>}{adminCheckError && <p className="demo-alert" role="alert">{adminCheckError}</p>}<button onClick={() => go('orders')}><Icon name="package" size={17}/> Orders <Icon name="chevron" size={16}/></button><button onClick={() => go('wishlist')}><Icon name="heart" size={17}/> Wishlist <Icon name="chevron" size={16}/></button><button onClick={logout}><Icon name="x" size={17}/> Sign out <Icon name="chevron" size={16}/></button></aside>
-          <form className="profile-form" onSubmit={event => { event.preventDefault(); notify('Profile saved in this browser') }}><span className="eyebrow">PERSONAL DETAILS</span><h2>Keep it current.</h2><p>Signed in as {session.email}. Your delivery profile is saved only in this browser. Cart, wishlist and orders use SQL Server.</p><div className="form-grid"><label>Full name<input value={profile.name} onChange={e => setProfile(p => ({ ...p, name: e.target.value }))}/></label><label>Account email<input type="email" value={session.email} readOnly/></label><label>Phone<input value={profile.phone} onChange={e => setProfile(p => ({ ...p, phone: e.target.value }))}/></label><label>City<input value={profile.city} onChange={e => setProfile(p => ({ ...p, city: e.target.value }))}/></label><label className="full-field">Address<input value={profile.address} onChange={e => setProfile(p => ({ ...p, address: e.target.value }))}/></label></div><button className="btn btn-dark" type="submit">Save profile <Icon name="arrow" size={17}/></button></form>
+          <form className="profile-form" onSubmit={event => { event.preventDefault(); notify('Profile saved in this browser') }}><span className="eyebrow">PERSONAL DETAILS</span><h2>Keep it current.</h2><p>Signed in as {session.email}. Your delivery profile is saved only in this browser. Cart, wishlist and orders use the database.</p><div className="form-grid"><label>Full name<input value={profile.name} onChange={e => setProfile(p => ({ ...p, name: e.target.value }))}/></label><label>Account email<input type="email" value={session.email} readOnly/></label><label>Phone<input value={profile.phone} onChange={e => setProfile(p => ({ ...p, phone: e.target.value }))}/></label><label>City<input value={profile.city} onChange={e => setProfile(p => ({ ...p, city: e.target.value }))}/></label><label className="full-field">Address<input value={profile.address} onChange={e => setProfile(p => ({ ...p, address: e.target.value }))}/></label></div><button className="btn btn-dark" type="submit">Save profile <Icon name="arrow" size={17}/></button></form>
         </div>
       </section> : <section className="section container inner-page">
         {heading('YOUR AURAWIRE ACCOUNT', 'Your space.', 'Sign in or create an account to continue.')}
         <div className="auth-layout"><div className="auth-story"><span className="eyebrow">A LITTLE MORE PERSONAL</span><h2>Good things<br/><em>start here.</em></h2><p>Your products, your picks, your everyday edit. Sign in to see your account.</p><div className="auth-story-foot"><Icon name="shield" size={22}/> Secured with ASP.NET Core Identity</div></div>
           <div className="auth-panel"><span className="eyebrow">AURAWIRE ACCOUNT</span><h2>{authMode === 'login' ? 'Welcome back.' : 'Join AuraWire.'}</h2><p>{authMode === 'login' ? 'Sign in to access your account.' : 'Create an account in a few seconds.'}</p><div className="auth-tabs" role="group" aria-label="Login or register"><button type="button" className={authMode === 'login' ? 'active' : ''} onClick={() => { setAuthMode('login'); setAuthError('') }}>Sign in</button><button type="button" className={authMode === 'register' ? 'active' : ''} onClick={() => { setAuthMode('register'); setAuthError('') }}>Create account</button></div>
-            <form className="auth-form" onSubmit={submitAuth}><label>Email address<input required type="email" autoComplete="email" placeholder="you@example.com" value={authEmail} onChange={e => setAuthEmail(e.target.value)}/></label><label>Password<input required type="password" autoComplete={authMode === 'register' ? 'new-password' : 'current-password'} minLength={authMode === 'register' ? 8 : undefined} placeholder="Enter password" value={authPassword} onChange={e => setAuthPassword(e.target.value)}/></label>{authMode === 'register' && <small className="auth-help">Use 8+ characters, uppercase, lowercase, a number and a special character.</small>}{authError && <p className="auth-error" role="alert">{authError}</p>}<button className="btn btn-dark auth-submit" disabled={authBusy} type="submit">{authBusy ? 'Please wait...' : authMode === 'login' ? 'Sign in' : 'Create account'} <Icon name="arrow" size={17}/></button><p className="auth-footnote">Signed-in cart, wishlist and orders use SQL Server. Guest selections stay in this browser and do not automatically transfer when you log in. Refreshing the page signs you out.</p></form>
+            <form className="auth-form" onSubmit={submitAuth}><label>Email address<input required type="email" autoComplete="email" placeholder="you@example.com" value={authEmail} onChange={e => setAuthEmail(e.target.value)}/></label><label>Password<input required type="password" autoComplete={authMode === 'register' ? 'new-password' : 'current-password'} minLength={authMode === 'register' ? 8 : undefined} placeholder="Enter password" value={authPassword} onChange={e => setAuthPassword(e.target.value)}/></label>{authMode === 'register' && <small className="auth-help">Use 8+ characters, uppercase, lowercase, a number and a special character.</small>}{authError && <p className="auth-error" role="alert">{authError}</p>}<button className="btn btn-dark auth-submit" disabled={authBusy} type="submit">{authBusy ? 'Please wait...' : authMode === 'login' ? 'Sign in' : 'Create account'} <Icon name="arrow" size={17}/></button><p className="auth-footnote">Signed-in cart, wishlist and orders use the database. Guest selections stay in this browser and do not automatically transfer when you log in. Refreshing the page signs you out.</p></form>
           </div>
         </div>
       </section>)}
 
       {page === 'admin' && session && isAdmin && <section className="section container inner-page">
-        {heading('THE CONTROL ROOM', 'Admin overview.', 'Products and customer orders are saved in SQL Server.')}
+        {heading('THE CONTROL ROOM', 'Admin overview.', 'Products and customer orders are saved in the database.')}
         <div className="admin-warning"><Icon name="shield" size={20}/> Admin access is server verified. Testing only; configure production payments and security before public deployment.</div>
-        <div className="stats-grid"><div><small>PRODUCTS</small><strong>{products.length}</strong><span>In SQL Server</span></div><div><small>ORDERS</small><strong>{adminOrders.length}</strong><span>In SQL Server</span></div><div><small>ORDER VALUE</small><strong>{money(adminOrders.reduce((sum, order) => sum + order.total, 0))}</strong><span>SQL order totals</span></div><div><small>LOW STOCK</small><strong>{products.filter(p => p.stock < 25).length}</strong><span>Under 25 units</span></div></div>
+        <div className="stats-grid"><div><small>PRODUCTS</small><strong>{products.length}</strong><span>In the database</span></div><div><small>ORDERS</small><strong>{adminOrders.length}</strong><span>In the database</span></div><div><small>ORDER VALUE</small><strong>{money(adminOrders.reduce((sum, order) => sum + order.total, 0))}</strong><span>Database order totals</span></div><div><small>LOW STOCK</small><strong>{products.filter(p => p.stock < 25).length}</strong><span>Under 25 units</span></div></div>
         <section className="admin-panel"><div className="admin-panel-heading"><div><span className="eyebrow">CATALOG MANAGEMENT</span><h2>Products</h2></div></div><form className="admin-add" onSubmit={addNewProduct}><input required placeholder="Product name" aria-label="Product name" value={newName} onChange={e => setNewName(e.target.value)}/><select value={newCategory} aria-label="Product category" onChange={e => setNewCategory(e.target.value as Category)}>{categories.map(cat => <option key={cat}>{cat}</option>)}</select><input required type="number" min="1" placeholder="Price" aria-label="Price" value={newPrice} onChange={e => setNewPrice(e.target.value)}/><input required type="number" min="0" placeholder="Stock" aria-label="Stock" value={newStock} onChange={e => setNewStock(e.target.value)}/><label className="admin-photo-picker"><Icon name="plus" size={16}/>{newImageFile ? newImageFile.name : 'Choose product picture *'}<input ref={newImageInput} type="file" accept="image/jpeg,image/png,image/webp" disabled={newProductBusy} aria-label="Upload new product picture" onChange={event => chooseNewProductPicture(event.currentTarget.files?.[0] ?? null)}/></label><button className="btn btn-dark" disabled={newProductBusy || !newImageFile} type="submit"><Icon name="plus" size={16}/>{newProductBusy ? 'Saving...' : 'Add product'}</button>{newImagePreview && <div className="admin-upload-preview"><img src={newImagePreview} alt="New product picture preview"/><span>Selected picture ready to upload</span><button type="button" onClick={() => chooseNewProductPicture(null)}>Remove</button></div>}</form>
           <div className="table-scroll"><table><thead><tr><th>PRODUCT</th><th>CATEGORY</th><th>PRICE</th><th>STOCK</th><th>MANAGE</th></tr></thead><tbody>{products.map(p => <tr key={p.id}><td><div className="table-product"><Photo src={p.image} alt={p.name}/><div><strong>{p.name}</strong><small>#{p.id}</small></div></div></td><td>{p.category}</td><td>{adminEdit === p.id ? <input className="table-input" type="number" value={adminPrice} onChange={e => setAdminPrice(e.target.value)}/> : money(p.price)}</td><td>{adminEdit === p.id ? <input className="table-input" type="number" value={adminStock} onChange={e => setAdminStock(e.target.value)}/> : p.stock}</td><td>{adminEdit === p.id ? <><button className="table-action" onClick={() => void updateInventory(p.id)}>Save</button><button className="table-action" onClick={() => setAdminEdit(null)}>Cancel</button></> : <button className="table-action" onClick={() => { setAdminEdit(p.id); setAdminPrice(String(p.price)); setAdminStock(String(p.stock)) }}><Icon name="edit" size={15}/> Edit</button>}<label className="table-action admin-picture-action">{imageBusyId === p.id ? 'Uploading...' : 'Change photo'}<input type="file" accept="image/jpeg,image/png,image/webp" disabled={imageBusyId !== null} aria-label={`Change ${p.name} picture`} onChange={event => { const file = event.currentTarget.files?.[0]; if (file) void changeProductPicture(p.id, file); event.currentTarget.value = '' }}/></label></td></tr>)}</tbody></table></div>
         </section>
