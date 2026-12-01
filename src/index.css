@@ -1,0 +1,15 @@
+@import url('https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700;800&family=Manrope:wght@400;500;600;700;800&display=swap');
+:root { --canvas: #fcfbf8; --ink: #29272f; --sage: #778b5b; --lime: #dcebb5; --heading: 'Manrope', sans-serif; --body: 'DM Sans', sans-serif; font-family: var(--body); color: var(--ink); background: var(--canvas); font-synthesis: none; text-rendering: optimizeLegibility; -webkit-font-smoothing: antialiased; }
+*,*::before,*::after { box-sizing: border-box; }
+html { scroll-behavior: smooth; scroll-padding-top: 90px; }
+body { min-width: 320px; min-height: 100vh; margin: 0; background: var(--canvas); }
+#root { min-height: 100vh; }
+h1,h2,h3,h4,h5,p { margin: 0; }
+h1,h2,h3,h4,h5 { font-family: var(--heading); }
+button,input,select,textarea { font: inherit; }
+button { border: none; padding: 0; color: inherit; background: transparent; cursor: pointer; }
+button:disabled { cursor: not-allowed; opacity: .5; }
+input,select { color: inherit; }
+input:focus-visible,select:focus-visible,button:focus-visible { outline: 2px solid #8c78c0; outline-offset: 3px; }
+img { display: block; max-width: 100%; }
+::selection { background: #cfc5f2; color: #29272f; }

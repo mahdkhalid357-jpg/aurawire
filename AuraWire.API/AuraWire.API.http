@@ -1,0 +1,6 @@
+@AuraWire.API_HostAddress = http://localhost:5085
+
+GET {{AuraWire.API_HostAddress}}/weatherforecast/
+Accept: application/json
+
+###
