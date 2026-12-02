@@ -587,6 +587,12 @@ export default function App() {
   async function readError(response: Response): Promise<string> {
     const fallback = response.status === 401 ? 'Incorrect email or password.' : `Something went wrong (error ${response.status}). Please try again.`
     const text = await response.text().catch(() => '')
+    // Sign-in failures come back as short codes ("Failed", "LockedOut"); show them in plain words.
+    if (response.status === 401) {
+      return text.includes('LockedOut')
+        ? 'Too many failed attempts. Please wait 5 minutes and try again.'
+        : 'Incorrect email or password.'
+    }
     try {
       const body: string | { title?: string; detail?: string; errors?: Record<string, string[]> } = JSON.parse(text)
       if (typeof body === 'string') return body
