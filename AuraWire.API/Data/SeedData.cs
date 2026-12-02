@@ -23,12 +23,18 @@ public static class SeedData
         }
     }
 
-    // Set ADMIN_EMAIL and ADMIN_PASSWORD (e.g. in Railway variables) to create an admin.
+    // Set ADMIN_EMAIL and ADMIN_PASSWORD (e.g. in Railway variables). On every start the admin
+    // account is created if missing, and its password is reset to ADMIN_PASSWORD if it differs,
+    // so the values in Railway always work (changing them + redeploying resets the login).
     private static async Task SeedAdminAsync(IServiceProvider services, IConfiguration config)
     {
-        var email = config["ADMIN_EMAIL"];
-        var password = config["ADMIN_PASSWORD"];
-        if (string.IsNullOrWhiteSpace(email) || string.IsNullOrWhiteSpace(password)) return;
+        var email = config["ADMIN_EMAIL"]?.Trim().Trim('"');
+        var password = config["ADMIN_PASSWORD"]?.Trim().Trim('"');
+        if (string.IsNullOrWhiteSpace(email) || string.IsNullOrWhiteSpace(password))
+        {
+            Console.WriteLine("Admin seed skipped: ADMIN_EMAIL or ADMIN_PASSWORD is not set.");
+            return;
+        }
 
         var roles = services.GetRequiredService<RoleManager<IdentityRole>>();
         var users = services.GetRequiredService<UserManager<ApplicationUser>>();
@@ -44,7 +50,29 @@ public static class SeedData
             if (!result.Succeeded)
                 throw new InvalidOperationException("Could not create admin: " +
                     string.Join(" ", result.Errors.Select(e => e.Description)));
+            Console.WriteLine($"Admin account created: {email}");
         }
+        else if (!await users.CheckPasswordAsync(user, password))
+        {
+            // Check the new password meets the rules before removing the old one.
+            foreach (var validator in users.PasswordValidators)
+            {
+                var check = await validator.ValidateAsync(users, user, password);
+                if (!check.Succeeded)
+                {
+                    Console.WriteLine("Admin password NOT reset - ADMIN_PASSWORD is too weak: " +
+                        string.Join(" ", check.Errors.Select(e => e.Description)));
+                    return;
+                }
+            }
+            await users.RemovePasswordAsync(user);
+            await users.AddPasswordAsync(user, password);
+            Console.WriteLine($"Admin password reset from ADMIN_PASSWORD for {email}");
+        }
+
+        // Clear any "too many failed attempts" lock so the admin can sign in straight away.
+        await users.SetLockoutEndDateAsync(user, null);
+        await users.ResetAccessFailedCountAsync(user);
 
         if (!await users.IsInRoleAsync(user, "Admin"))
             await users.AddToRoleAsync(user, "Admin");
