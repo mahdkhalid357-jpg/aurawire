@@ -847,12 +847,12 @@ export default function App() {
   const navCategories: Category[] = ['Audio', 'Wearables', 'Charging', 'Protection', 'Essentials']
 
   return <div className="site">
-    <div className="announcement"><span><Icon name="truck" size={15}/> Free delivery on orders over Rs. 6,000</span><span className="announcement-extra"><Icon name="shield" size={15}/> Cash on Delivery nationwide</span><button onClick={() => go('track')}>Track your order <Icon name="arrow" size={14}/></button></div>
     <header className="header"><div className="container nav-inner">
       <button className="icon-btn mobile-menu-btn" onClick={() => setMobileMenu(!mobileMenu)} aria-label={mobileMenu ? 'Close menu' : 'Open menu'} aria-expanded={mobileMenu}><Icon name={mobileMenu ? 'x' : 'menu'} size={23}/></button>
       <a className="brand" href="/" onClick={event => { event.preventDefault(); go('home') }}><span className="brand-mark">a<span>.</span></span><span className="brand-text">aura<span>wire</span><small>THE EVERYDAY TECH DOSE</small></span></a>
       <nav className={`nav ${mobileMenu ? 'nav-visible' : ''}`} aria-label="Main navigation">
         <button onClick={() => shop()} className={page === 'shop' && category === 'All' ? 'active' : ''}>Shop all</button>
+        <button onClick={() => go('track')} className={page === 'track' ? 'active' : ''}>Track order</button>
         {navCategories.map(cat => <button key={cat} onClick={() => shop(cat)} className={page === 'shop' && category === cat ? 'active' : ''}>{cat}</button>)}
       </nav>
       <div className="nav-actions">
