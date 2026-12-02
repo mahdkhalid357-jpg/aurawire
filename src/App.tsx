@@ -2,8 +2,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
 import './App.css'
 
-type Category = 'Audio' | 'Charging' | 'Protection' | 'Power' | 'Essentials'
-type Page = 'home' | 'shop' | 'product' | 'wishlist' | 'checkout' | 'orders' | 'profile' | 'admin'
+type Category = 'Audio' | 'Wearables' | 'Charging' | 'Power' | 'Protection' | 'Essentials'
+type Page = 'home' | 'shop' | 'product' | 'wishlist' | 'checkout' | 'orders' | 'profile' | 'admin' | 'track' | 'help' | 'notfound'
 type Device = 'All' | 'Apple' | 'Samsung' | 'Google'
 type OrderStatus = 'Confirmed' | 'Packed' | 'Shipped' | 'Delivered'
 type IconName = 'arrow' | 'arrowUp' | 'search' | 'bag' | 'heart' | 'user' | 'menu' | 'x' | 'plus' | 'minus' | 'check' | 'truck' | 'shield' | 'package' | 'star' | 'filter' | 'trash' | 'chevron' | 'spark' | 'headphones' | 'edit'
@@ -40,6 +40,7 @@ type Product = {
   description: string
   compatibility: string
   features: string[]
+  raw: ApiProduct
 }
 
 type CartItem = { id: number; qty: number; color: string }
@@ -88,7 +89,38 @@ const savedSession = (): Session | null => {
   return saved?.token && saved.expiresAt > expiryFrom(60) ? saved : null
 }
 const PRODUCTS_API = `${API_BASE}/api/products`
-const categories: Category[] = ['Audio', 'Charging', 'Protection', 'Power', 'Essentials']
+const categories: Category[] = ['Audio', 'Wearables', 'Charging', 'Power', 'Protection', 'Essentials']
+// The database stores two categories under older names.
+const toDbCategory = (category: Category) =>
+  category === 'Protection' ? 'Cases' : category === 'Essentials' ? 'Accessories' : category
+const badges = ['', 'NEW', 'SALE', 'BESTSELLER'] as const
+type ProductForm = {
+  name: string; category: Category; tagline: string; price: string; oldPrice: string; stock: string
+  badge: string; rating: string; compatibility: string; description: string
+}
+const blankForm: ProductForm = {
+  name: '', category: 'Audio', tagline: '', price: '', oldPrice: '', stock: '', badge: '', rating: '4.5', compatibility: '', description: '',
+}
+
+// ---- Real page addresses (so Back, refresh and shared links work) ----
+type Route = { page: Page; id?: number; category: Category | 'All' }
+function parseLocation(): Route {
+  const [first, second] = window.location.pathname.toLowerCase().split('/').filter(Boolean)
+  if (!first) return { page: 'home', category: 'All' }
+  if (first === 'shop') {
+    if (!second) return { page: 'shop', category: 'All' }
+    const match = categories.find(c => c.toLowerCase() === second)
+    return match ? { page: 'shop', category: match } : { page: 'notfound', category: 'All' }
+  }
+  if (first === 'product' && Number(second) > 0) return { page: 'product', id: Number(second), category: 'All' }
+  if (first === 'account') return { page: 'profile', category: 'All' }
+  const simplePages: Page[] = ['wishlist', 'checkout', 'orders', 'admin', 'track', 'help']
+  return simplePages.includes(first as Page) && !second ? { page: first as Page, category: 'All' } : { page: 'notfound', category: 'All' }
+}
+const pageTitles: Record<Page, string> = {
+  home: 'AuraWire | Elevate Your Everyday', shop: 'Shop', product: 'Product', wishlist: 'Wishlist', checkout: 'Checkout',
+  orders: 'My orders', profile: 'My account', admin: 'Admin', track: 'Track your order', help: 'Help & FAQ', notfound: 'Page not found',
+}
 const devices: Device[] = ['All', 'Apple', 'Samsung', 'Google']
 const statuses: OrderStatus[] = ['Confirmed', 'Packed', 'Shipped', 'Delivered']
 const money = (amount: number) => `Rs. ${amount.toLocaleString('en-PK')}`
@@ -139,10 +171,11 @@ function toProduct(raw: ApiProduct): Product {
     rating: Number(raw.rating),
     tone: visual?.tone ?? 'cream',
     colors: visual?.colors ?? ['Standard'],
-    features: visual?.features ?? ['See product details', 'Check compatibility before ordering'],
+    features: visual?.features ?? [],
     compatibility: raw.compatibility || 'Please confirm compatibility before ordering.',
     devices: matched.length ? matched : ['All'],
     description: raw.description || raw.tagline || 'Thoughtfully selected for your everyday.',
+    raw,
   }
 }
 
@@ -211,7 +244,8 @@ function SkeletonCard() {
 }
 
 export default function App() {
-  const [page, setPage] = useState<Page>('home')
+  const [initialRoute] = useState(parseLocation)
+  const [page, setPage] = useState<Page>(initialRoute.page)
   const [products, setProducts] = useState<Product[]>([])
   const [loading, setLoading] = useState(true)
   const [catalogError, setCatalogError] = useState('')
@@ -229,28 +263,32 @@ export default function App() {
   const [authBusy, setAuthBusy] = useState(false)
   const [authError, setAuthError] = useState('')
   const [device, setDevice] = useState<Device>('All')
-  const [category, setCategory] = useState<Category | 'All'>('All')
+  const [category, setCategory] = useState<Category | 'All'>(initialRoute.category)
   const [search, setSearch] = useState('')
   const [sort, setSort] = useState('featured')
-  const [selectedId, setSelectedId] = useState(1)
+  const [selectedId, setSelectedId] = useState(initialRoute.id ?? 0)
   const [selectedColor, setSelectedColor] = useState('Standard')
   const [qty, setQty] = useState(1)
   const [drawer, setDrawer] = useState(false)
   const [mobileMenu, setMobileMenu] = useState(false)
   const [notice, setNotice] = useState('')
-  const [payment, setPayment] = useState('Cash on Delivery')
   const [checkoutBusy, setCheckoutBusy] = useState(false)
-  const [adminEdit, setAdminEdit] = useState<number | null>(null)
-  const [adminPrice, setAdminPrice] = useState('')
-  const [adminStock, setAdminStock] = useState('')
-  const [newName, setNewName] = useState('')
-  const [newCategory, setNewCategory] = useState<Category>('Audio')
-  const [newPrice, setNewPrice] = useState('')
-  const [newStock, setNewStock] = useState('')
-  const newImageInput = useRef<HTMLInputElement>(null)
-  const [newImageFile, setNewImageFile] = useState<File | null>(null)
-  const [newImagePreview, setNewImagePreview] = useState('')
-  const [newProductBusy, setNewProductBusy] = useState(false)
+  // Admin product editor (editingId null = adding a new product)
+  const [editorOpen, setEditorOpen] = useState(false)
+  const [editingId, setEditingId] = useState<number | null>(null)
+  const [form, setForm] = useState<ProductForm>(blankForm)
+  const formImageInput = useRef<HTMLInputElement>(null)
+  const [formImage, setFormImage] = useState<File | null>(null)
+  const [formPreview, setFormPreview] = useState('')
+  const [formBusy, setFormBusy] = useState(false)
+  const [subscriberCount, setSubscriberCount] = useState<number | null>(null)
+  // Order tracking
+  const [trackNumber, setTrackNumber] = useState('')
+  const [trackPhone, setTrackPhone] = useState('')
+  const [trackResult, setTrackResult] = useState<Order | null>(null)
+  const [trackError, setTrackError] = useState('')
+  const [trackBusy, setTrackBusy] = useState(false)
+  const [subscribed, setSubscribed] = useState(false)
   const [imageBusyId, setImageBusyId] = useState<number | null>(null)
   const [deleteArmedId, setDeleteArmedId] = useState<number | null>(null)
   const searchInput = useRef<HTMLInputElement>(null)
@@ -279,8 +317,8 @@ export default function App() {
 
   // Release temporary preview URLs to avoid keeping large images in browser memory.
   useEffect(() => () => {
-    if (newImagePreview) URL.revokeObjectURL(newImagePreview)
-  }, [newImagePreview])
+    if (formPreview) URL.revokeObjectURL(formPreview)
+  }, [formPreview])
 
   useEffect(() => {
     const controller = new AbortController()
@@ -299,7 +337,7 @@ export default function App() {
   useEffect(() => {
     if (!session) return
     const delay = Math.max(0, session.expiresAt - Date.now())
-    const timer = window.setTimeout(() => { localStorage.removeItem(SESSION_KEY); setSession(null); setIsAdmin(false); setAdminOrders([]); setOrders([]); setCart(load('aurawire-guest-cart', [])); setWishlist(load('aurawire-guest-wishlist', [])); setProfile(blankProfile); setAdminCheckError(''); setPage('profile'); setNotice('Session expired. Please sign in again.') }, delay)
+    const timer = window.setTimeout(() => { localStorage.removeItem(SESSION_KEY); setSession(null); setIsAdmin(false); setAdminOrders([]); setOrders([]); setCart(load('aurawire-guest-cart', [])); setWishlist(load('aurawire-guest-wishlist', [])); setProfile(blankProfile); setAdminCheckError(''); setPage('profile'); window.history.pushState(null, '', '/account'); setNotice('Your session expired. Please sign in again.') }, delay)
     return () => clearTimeout(timer)
   }, [session])
   useEffect(() => {
@@ -308,7 +346,29 @@ export default function App() {
     return () => document.removeEventListener('keydown', onKey)
   }, [])
 
-  const selected = products.find(p => p.id === selectedId) ?? products[0]
+  // Browser Back/Forward: show the page that matches the address bar.
+  useEffect(() => {
+    const onPop = () => {
+      const route = parseLocation()
+      setPage(route.page)
+      setCategory(route.category)
+      if (route.id) { setSelectedId(route.id); setQty(1) }
+      setDrawer(false)
+      setMobileMenu(false)
+    }
+    window.addEventListener('popstate', onPop)
+    return () => window.removeEventListener('popstate', onPop)
+  }, [])
+
+  const selected = products.find(p => p.id === selectedId)
+  const selectedFinish = selected && selected.colors.includes(selectedColor) ? selectedColor : selected?.colors[0] ?? 'Standard'
+
+  // Browser tab title follows the page, e.g. "Pulse Buds | AuraWire".
+  useEffect(() => {
+    const name = page === 'product' && selected ? selected.name
+      : page === 'shop' && category !== 'All' ? category : pageTitles[page]
+    document.title = page === 'home' ? pageTitles.home : `${name} | AuraWire`
+  }, [page, selected, category])
   const featured = products.filter(p => device === 'All' || p.devices.includes('All') || p.devices.includes(device)).slice(0, 4)
   const shopProducts = useMemo(() => {
     const list = products.filter(p =>
@@ -330,18 +390,30 @@ export default function App() {
   const total = subtotal + shipping
   const notify = (message: string) => setNotice(message)
 
-  function go(next: Page) {
+  function urlFor(next: Page, cat: Category | 'All' = 'All', id = selectedId) {
+    if (next === 'home') return '/'
+    if (next === 'shop') return cat === 'All' ? '/shop' : `/shop/${cat.toLowerCase()}`
+    if (next === 'product') return `/product/${id}`
+    if (next === 'profile') return '/account'
+    return `/${next}`
+  }
+  function go(next: Page, url = urlFor(next)) {
     if (next === 'admin' && (!session || !isAdmin)) {
-      notify('Admin login required to open the dashboard')
-      setPage('profile')
-      return
+      notify('Please sign in with an admin account')
+      next = 'profile'
+      url = '/account'
     }
+    if (window.location.pathname !== url) window.history.pushState(null, '', url)
     setPage(next)
     setMobileMenu(false)
     setDrawer(false)
     window.scrollTo({ top: 0, behavior: 'smooth' })
   }
-  function shop(cat: Category | 'All' = 'All') { setCategory(cat); setSearch(''); go('shop') }
+  function shop(cat: Category | 'All' = 'All') { setCategory(cat); setSearch(''); go('shop', urlFor('shop', cat)) }
+  function filterCategory(cat: Category | 'All') {
+    setCategory(cat)
+    window.history.replaceState(null, '', urlFor('shop', cat))
+  }
   function openSearch() { shop(); window.setTimeout(() => searchInput.current?.focus(), 350) }
   function openProduct(id: number) {
     const product = products.find(p => p.id === id)
@@ -349,7 +421,7 @@ export default function App() {
     setSelectedId(id)
     setSelectedColor(product.colors[0] ?? 'Standard')
     setQty(1)
-    go('product')
+    go('product', urlFor('product', 'All', id))
   }
   function authenticatedHeaders(token: string): HeadersInit {
     return { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` }
@@ -370,6 +442,11 @@ export default function App() {
       apiRequest('/api/orders', token),
     ]
     if (admin) requests.push(apiRequest('/api/orders/admin', token))
+    // The subscriber count is a nice-to-have; never let it block signing in.
+    if (admin) apiRequest('/api/newsletter/count', token)
+      .then(response => response.json())
+      .then((result: { count?: number }) => setSubscriberCount(result.count ?? 0))
+      .catch(() => setSubscriberCount(null))
     const responses = await Promise.all(requests)
     const loadedCart: CartItem[] = await responses[0].json()
     const loadedWish: number[] = await responses[1].json()
@@ -385,7 +462,7 @@ export default function App() {
   async function toggleWish(id: number) {
     if (!session) {
       setWishlist(previous => previous.includes(id) ? previous.filter(value => value !== id) : [...previous, id])
-      notify('Saved locally. Sign in to save a wishlist in the database.')
+      notify(wishlist.includes(id) ? 'Removed from your wishlist' : 'Saved to your wishlist. Sign in to keep it on all your devices.')
       return
     }
     try {
@@ -398,7 +475,7 @@ export default function App() {
   function quantityInCart(id: number) { return cart.filter(item => item.id === id).reduce((sum, item) => sum + item.qty, 0) }
   async function addToCart(product: Product, color = product.colors[0] ?? 'Standard', amount = 1) {
     const allowed = Math.min(amount, product.stock - quantityInCart(product.id))
-    if (allowed <= 0) { notify('Maximum available stock is already in your bag'); return }
+    if (allowed <= 0) { notify('You already have all available stock in your bag'); return }
     if (session) {
       try {
         const currentQty = cart.find(item => item.id === product.id && item.color === color)?.qty ?? 0
@@ -437,10 +514,6 @@ export default function App() {
   async function placeOrder(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     if (checkoutBusy || detailedCart.length === 0) return
-    if (payment !== 'Cash on Delivery') {
-      notify('Only Cash on Delivery is available')
-      return
-    }
     setCheckoutBusy(true)
     try {
       const details = {
@@ -490,7 +563,7 @@ export default function App() {
       }
       void reloadProducts()
       go('orders')
-      notify(`Order AW-${created.id} saved in the database. Keep your order number. Cash on Delivery.`)
+      notify(`Thank you! Order AW-${created.id} is confirmed. Keep this number to track your order.`)
     } catch (error) {
       notify(error instanceof Error ? error.message : 'Checkout failed')
     } finally {
@@ -506,15 +579,19 @@ export default function App() {
       })
       setAdminOrders(previous => previous.map(order => order.id === id ? { ...order, status } : order))
       setOrders(previous => previous.map(order => order.id === id ? { ...order, status } : order))
-      notify('Order status updated in the database')
+      notify('Order status updated')
     } catch (error) { notify(error instanceof Error ? error.message : 'Unable to update status') }
   }
 
+  // Turns an API error (JSON problem details or plain text) into a readable message.
   async function readError(response: Response): Promise<string> {
+    const fallback = response.status === 401 ? 'Incorrect email or password.' : `Something went wrong (error ${response.status}). Please try again.`
+    const text = await response.text().catch(() => '')
     try {
-      const body: { title?: string; detail?: string; errors?: Record<string, string[]> } = await response.json()
-      return Object.values(body.errors ?? {}).flat()[0] ?? body.detail ?? body.title ?? `HTTP ${response.status}`
-    } catch { return `HTTP ${response.status}` }
+      const body: string | { title?: string; detail?: string; errors?: Record<string, string[]> } = JSON.parse(text)
+      if (typeof body === 'string') return body
+      return Object.values(body.errors ?? {}).flat()[0] ?? body.detail ?? body.title ?? fallback
+    } catch { return text && text.length < 200 ? text : fallback }
   }
   // Loads the signed-in account (used after login and when restoring a saved session on page load).
   async function startSession(token: string, expiresAt: number, fallbackEmail: string) {
@@ -590,7 +667,7 @@ export default function App() {
       notify(authMode === 'register' ? 'Account created successfully!' : 'Welcome back!')
       go('profile')
     } catch (error) {
-      setAuthError(error instanceof Error ? error.message : 'Authentication failed')
+      setAuthError(error instanceof Error ? error.message : 'Sign-in failed. Please try again.')
     } finally { setAuthBusy(false) }
   }
   function logout() {
@@ -603,32 +680,12 @@ export default function App() {
     setWishlist(load('aurawire-guest-wishlist', []))
     setAdminCheckError('')
     setPage('profile')
+    if (window.location.pathname !== '/account') window.history.pushState(null, '', '/account')
     setAuthPassword('')
     setAuthError('')
     setAuthMode('login')
     setProfile(blankProfile)
-    notify('Signed out successfully')
-  }
-  async function updateInventory(id: number) {
-    if (!session || !isAdmin) { notify('Admin login required'); return }
-    const nextPrice = Number(adminPrice)
-    const nextStock = Number(adminStock)
-    if (nextPrice <= 0 || !Number.isFinite(nextPrice) || !Number.isInteger(nextStock) || nextStock < 0) {
-      notify('Enter valid price and stock'); return
-    }
-    try {
-      const response = await fetch(`${PRODUCTS_API}/${id}/inventory`, {
-        method: 'PUT', headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${session.token}`,
-        },
-        body: JSON.stringify({ price: nextPrice, stock: nextStock }),
-      })
-      if (!response.ok) throw new Error(`HTTP ${response.status}`)
-      await reloadProducts()
-      setAdminEdit(null)
-      notify('Inventory updated in the database')
-    } catch (error) { console.error(error); notify('Inventory update failed. Check the backend controller.') }
+    notify('You have been signed out')
   }
   // Supports initial product photos and changing a saved product's photo.
   async function uploadProductImage(file: File, existingProductId?: number): Promise<string> {
@@ -653,15 +710,95 @@ export default function App() {
     return result.imageUrl
   }
 
-  function chooseNewProductPicture(file: File | null) {
+  function chooseFormImage(file: File | null) {
     if (file && (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type) ||
       file.size > 5 * 1024 * 1024 || file.size === 0)) {
       notify('Choose a JPG, PNG or WebP image (maximum 5 MB).')
       return
     }
-    if (!file && newImageInput.current) newImageInput.current.value = ''
-    setNewImageFile(file)
-    setNewImagePreview(file ? URL.createObjectURL(file) : '')
+    if (!file && formImageInput.current) formImageInput.current.value = ''
+    setFormImage(file)
+    setFormPreview(file ? URL.createObjectURL(file) : '')
+  }
+  function openEditor(product?: Product) {
+    setEditingId(product?.id ?? null)
+    setForm(product ? {
+      name: product.raw.name, category: product.category, tagline: product.raw.tagline ?? '',
+      price: String(product.raw.price), oldPrice: product.raw.oldPrice == null ? '' : String(product.raw.oldPrice),
+      stock: String(product.raw.stock), badge: product.raw.badge ?? '', rating: String(product.raw.rating),
+      compatibility: product.raw.compatibility ?? '', description: product.raw.description ?? '',
+    } : blankForm)
+    chooseFormImage(null)
+    setEditorOpen(true)
+  }
+  function closeEditor() { setEditorOpen(false); chooseFormImage(null) }
+  const setField = (field: keyof ProductForm, value: string) => setForm(previous => ({ ...previous, [field]: value }))
+  async function saveProduct(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    if (!session || !isAdmin || formBusy) return
+    const price = Number(form.price)
+    const stock = Number(form.stock)
+    const rating = Number(form.rating)
+    const oldPrice = form.oldPrice.trim() ? Number(form.oldPrice) : null
+    if (!form.name.trim() || !(price > 0) || !Number.isInteger(stock) || stock < 0 ||
+      !(rating >= 0 && rating <= 5) || (oldPrice !== null && !(oldPrice > 0))) {
+      notify('Please check the price, stock and rating fields'); return
+    }
+    if (editingId === null && !formImage) { notify('Please choose a product photo'); return }
+    setFormBusy(true)
+    try {
+      const imageUrl = editingId === null && formImage ? await uploadProductImage(formImage) : ''
+      const payload = {
+        name: form.name.trim(), category: toDbCategory(form.category), tagline: form.tagline.trim(),
+        price, oldPrice, imageUrl, badge: form.badge || null, stock, rating,
+        description: form.description.trim(), compatibility: form.compatibility.trim(),
+      }
+      await apiRequest(editingId === null ? '/api/products' : `/api/products/${editingId}`, session.token, {
+        method: editingId === null ? 'POST' : 'PUT', body: JSON.stringify(payload),
+      })
+      if (editingId !== null && formImage) await uploadProductImage(formImage, editingId)
+      await reloadProducts()
+      notify(editingId === null ? 'Product added' : 'Product updated')
+      closeEditor()
+    } catch (error) {
+      notify(error instanceof Error ? error.message : 'Unable to save the product')
+    } finally {
+      setFormBusy(false)
+    }
+  }
+
+  async function trackOrder(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    if (trackBusy) return
+    const id = Number(trackNumber.trim().replace(/^aw-?/i, ''))
+    if (!Number.isInteger(id) || id <= 0) { setTrackError('Enter the order number from your confirmation, for example AW-12.'); return }
+    setTrackBusy(true)
+    setTrackError('')
+    setTrackResult(null)
+    try {
+      const response = await fetch(`${API_BASE}/api/orders/guest/track?orderId=${id}&phone=${encodeURIComponent(trackPhone.trim())}`, { cache: 'no-store' })
+      if (!response.ok) throw new Error(await readError(response))
+      setTrackResult(fromApiOrder(await response.json()))
+    } catch (error) {
+      setTrackError(error instanceof Error ? error.message : 'We could not find that order.')
+    } finally {
+      setTrackBusy(false)
+    }
+  }
+
+  async function subscribe(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    const formElement = event.currentTarget
+    const email = new FormData(formElement).get('email')?.toString().trim() ?? ''
+    try {
+      const response = await fetch(`${API_BASE}/api/newsletter`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email }),
+      })
+      if (!response.ok) throw new Error(await readError(response))
+      formElement.reset()
+      setSubscribed(true)
+      notify("You're subscribed. Welcome to AuraWire!")
+    } catch (error) { notify(error instanceof Error ? error.message : 'Subscription failed. Please try again.') }
   }
 
   async function changeProductPicture(id: number, file: File) {
@@ -670,51 +807,11 @@ export default function App() {
     try {
       await uploadProductImage(file, id)
       await reloadProducts()
-      notify('Product picture updated in the database')
+      notify('Product photo updated')
     } catch (error) {
       notify(error instanceof Error ? error.message : 'Unable to update product picture')
     } finally {
       setImageBusyId(null)
-    }
-  }
-
-  async function addNewProduct(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault()
-    if (!session || !isAdmin) { notify('Admin login required'); return }
-    if (newProductBusy) return
-    const nextPrice = Number(newPrice)
-    const nextStock = Number(newStock)
-    if (!newName.trim() || !Number.isFinite(nextPrice) || nextPrice <= 0 || !Number.isInteger(nextStock) || nextStock < 0) {
-      notify('Please enter valid product information'); return
-    }
-    if (!newImageFile) { notify('Please select a product picture before saving.'); return }
-    const sqlCategory = newCategory === 'Protection' ? 'Cases' : newCategory === 'Essentials' ? 'Accessories' : newCategory
-    setNewProductBusy(true)
-    try {
-      const imageUrl = await uploadProductImage(newImageFile)
-      const payload = {
-        name: newName.trim(), category: sqlCategory,
-        tagline: `New ${newCategory.toLowerCase()} accessory`, price: nextPrice, oldPrice: null,
-        imageUrl, badge: 'NEW', stock: nextStock, rating: 5,
-        description: 'New product added to the AuraWire collection.', compatibility: 'Check your device before ordering.',
-      }
-      const response = await fetch(PRODUCTS_API, {
-        method: 'POST', headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${session.token}`,
-        }, body: JSON.stringify(payload),
-      })
-      if (!response.ok) throw new Error(`HTTP ${response.status}`)
-      await reloadProducts()
-      setNewName(''); setNewPrice(''); setNewStock('')
-      setNewImageFile(null); setNewImagePreview('')
-      if (newImageInput.current) newImageInput.current.value = ''
-      notify('Product and picture saved to the database')
-    } catch (error) {
-      console.error(error)
-      notify(error instanceof Error ? error.message : 'Failed to add product')
-    } finally {
-      setNewProductBusy(false)
     }
   }
 
@@ -736,120 +833,162 @@ export default function App() {
   }</div>
   const heading = (eyebrow: string, title: string, description: string) => <div className="page-heading"><span className="eyebrow">{eyebrow}</span><h1>{title}</h1><p>{description}</p></div>
   const empty = (title: string, description: string) => <div className="empty-state"><div className="empty-icon"><Icon name="spark" size={30}/></div><h2>{title}</h2><p>{description}</p><button className="btn btn-dark" onClick={() => shop()}>Explore the collection <Icon name="arrow" size={17}/></button></div>
-  const summary = <div className="summary"><span className="eyebrow">THE DETAILS</span><h3>Order summary</h3><div><span>Subtotal ({cartCount} items)</span><strong>{money(subtotal)}</strong></div><div><span>Delivery</span><strong>{shipping ? money(shipping) : 'Complimentary'}</strong></div><div className="summary-total"><span>Total</span><strong>{money(total)}</strong></div><p>Free delivery on orders above Rs. 6,000.</p><div className="safe-note"><Icon name="shield" size={17}/> Cash on Delivery · no payment charged online</div></div>
+  const summary = <div className="summary"><span className="eyebrow">ORDER SUMMARY</span><h3>Your order</h3><div><span>Subtotal ({cartCount} {cartCount === 1 ? 'item' : 'items'})</span><strong>{money(subtotal)}</strong></div><div><span>Delivery</span><strong>{shipping ? money(shipping) : 'Free'}</strong></div><div className="summary-total"><span>Total</span><strong>{money(total)}</strong></div><p>{shipping ? `Add ${money(6000 - subtotal)} more for free delivery.` : 'You qualify for free delivery.'}</p><div className="safe-note"><Icon name="shield" size={17}/> Pay in cash when your order arrives</div></div>
+  const orderCard = (order: Order) => <article className="order-card" key={order.id}><div className="order-top"><div><span className="eyebrow">ORDER {order.id}</span><h3>{order.date}</h3><p>{order.name} · {order.payment}</p></div><span className="status-chip">{order.status}</span></div><div className="progress-track">{statuses.map((status, index) => <div key={status} className={statuses.indexOf(order.status) >= index ? 'complete' : ''}><span><Icon name="check" size={13}/></span><small>{status}</small></div>)}</div><div className="order-items">{order.items.map((line, index) => <span key={`${order.id}-${index}`}>{products.find(p => p.id === line.id)?.name ?? 'Item'} × {line.qty}</span>)}</div><div className="order-bottom"><span>{order.address}</span><strong>{money(order.total)}</strong></div></article>
+  const newsletterForm = (variant: 'large' | 'small') => subscribed
+    ? <p className={`subscribed-note subscribed-${variant}`}><Icon name="check" size={18}/> Thanks for subscribing! Look out for our next email.</p>
+    : <form onSubmit={subscribe}><input name="email" type="email" aria-label="Email address for newsletter" placeholder={variant === 'large' ? 'Your email address' : 'Email address'} required/><button type="submit" aria-label="Subscribe">{variant === 'large' ? <>SIGN ME UP <Icon name="arrow" size={18}/></> : <Icon name="arrow" size={18}/>}</button></form>
+  const navCategories: Category[] = ['Audio', 'Wearables', 'Charging', 'Protection', 'Essentials']
 
   return <div className="site">
+    <div className="announcement"><span><Icon name="truck" size={15}/> Free delivery on orders over Rs. 6,000</span><span className="announcement-extra"><Icon name="shield" size={15}/> Cash on Delivery nationwide</span><button onClick={() => go('track')}>Track your order <Icon name="arrow" size={14}/></button></div>
     <header className="header"><div className="container nav-inner">
-      <button className="icon-btn mobile-menu-btn" onClick={() => setMobileMenu(!mobileMenu)} aria-label="Open navigation"><Icon name={mobileMenu ? 'x' : 'menu'} size={23}/></button>
-      <button className="brand" onClick={() => go('home')}><span className="brand-mark">a<span>.</span></span><span className="brand-text">aura<span>wire</span><small>THE EVERYDAY TECH DOSE</small></span></button>
+      <button className="icon-btn mobile-menu-btn" onClick={() => setMobileMenu(!mobileMenu)} aria-label={mobileMenu ? 'Close menu' : 'Open menu'} aria-expanded={mobileMenu}><Icon name={mobileMenu ? 'x' : 'menu'} size={23}/></button>
+      <a className="brand" href="/" onClick={event => { event.preventDefault(); go('home') }}><span className="brand-mark">a<span>.</span></span><span className="brand-text">aura<span>wire</span><small>THE EVERYDAY TECH DOSE</small></span></a>
       <nav className={`nav ${mobileMenu ? 'nav-visible' : ''}`} aria-label="Main navigation">
-        <button onClick={() => go('home')} className={page === 'home' ? 'active' : ''}>Home</button>
-        <button onClick={() => shop()} className={page === 'shop' ? 'active' : ''}>Shop all</button>
-        <button onClick={() => shop('Audio')}>Audio</button>
-        <button onClick={() => shop('Charging')}>Charging</button>
-        <button onClick={() => shop('Protection')}>Protection</button>
-        <button onClick={() => shop('Essentials')}>Essentials</button>
+        <button onClick={() => shop()} className={page === 'shop' && category === 'All' ? 'active' : ''}>Shop all</button>
+        {navCategories.map(cat => <button key={cat} onClick={() => shop(cat)} className={page === 'shop' && category === cat ? 'active' : ''}>{cat}</button>)}
       </nav>
       <div className="nav-actions">
         <button className="icon-btn search-icon" onClick={openSearch} aria-label="Search"><Icon name="search"/></button>
-        <button className="icon-btn account-icon" onClick={() => go('profile')} aria-label="Account"><Icon name="user"/>{session && <span className="auth-online"/>}</button>
+        <button className="icon-btn account-icon" onClick={() => go('profile')} aria-label={session ? 'My account' : 'Sign in'}><Icon name="user"/>{session && <span className="auth-online"/>}</button>
         <button className="icon-btn" onClick={() => go('wishlist')} aria-label="Wishlist"><Icon name="heart"/>{wishlist.length > 0 && <i>{wishlist.length}</i>}</button>
         <button className="bag-button" onClick={() => setDrawer(true)}><Icon name="bag" size={19}/> Bag ({cartCount})</button>
       </div>
     </div></header>
 
     <main>
-      {catalogError && <div className="container" role="alert"><p className="demo-alert">{catalogError} <button onClick={() => { setLoading(true); void reloadProducts() }}>Retry</button></p></div>}
+      {catalogError && <div className="container" role="alert"><p className="demo-alert">We're having trouble loading products right now. Please check your connection and try again. <button onClick={() => { setLoading(true); void reloadProducts() }}>Try again</button></p></div>}
 
       {page === 'home' && <>
         <section className="hero">
           <div className="hero-copy">
-            <span className="hero-kicker"><span className="tiny-dot"/> THE EVERYDAY EDIT — 2026</span>
+            <span className="hero-kicker"><span className="tiny-dot"/> NEW SEASON ESSENTIALS</span>
             <h1>THE GOOD<br/>STUFF <em>IS</em><br/>HERE<span className="hero-period">.</span></h1>
-            <p>Thoughtful tech, fresh energy. The accessories you reach for every day, designed to make every moment better.</p>
-            <div className="hero-buttons"><button className="btn btn-dark" onClick={() => shop()}>Explore the collection <Icon name="arrow" size={19}/></button><button className="text-link" onClick={() => openProduct(products[0]?.id ?? 1)}>Discover our edit <Icon name="arrowUp" size={16}/></button></div>
-            <div className="hero-caption"><Icon name="spark" size={16}/> GOOD DESIGN, GOOD EVERYDAY.</div>
+            <p>Headphones, chargers, cases and everyday tech, chosen to work beautifully with your iPhone, Samsung or Pixel.</p>
+            <div className="hero-buttons"><button className="btn btn-dark" onClick={() => shop()}>Shop the collection <Icon name="arrow" size={19}/></button><button className="text-link" onClick={() => shop('Audio')}>Explore audio <Icon name="arrowUp" size={16}/></button></div>
+            <div className="hero-caption"><Icon name="truck" size={16}/> FREE DELIVERY OVER RS. 6,000 · CASH ON DELIVERY</div>
           </div>
-          <div className="hero-image"><Photo src={heroImage} alt="Wireless headphones" eager/><div className="hero-floating"><span>01 / EDITOR'S CHOICE</span><strong>Sound, with soul.</strong><button onClick={() => shop('Audio')}><Icon name="arrowUp" size={19}/></button></div><span className="hero-corner">AURAWIRE / 2026</span></div>
+          <div className="hero-image"><Photo src={heroImage} alt="Wireless headphones" eager/><div className="hero-floating"><span>EDITOR'S CHOICE</span><strong>Sound, with soul.</strong><button onClick={() => shop('Audio')} aria-label="Shop audio"><Icon name="arrowUp" size={19}/></button></div></div>
         </section>
-        
-        <section className="section container"><div className="section-head"><div><span className="eyebrow">FIND YOUR TYPE</span><h2>A better kind of <em>essential.</em></h2></div><button className="text-link" onClick={() => shop()}>VIEW ALL <Icon name="arrowUp" size={17}/></button></div>
+
+        <section className="section container"><div className="section-head"><div><span className="eyebrow">SHOP BY CATEGORY</span><h2>A better kind of <em>essential.</em></h2></div><button className="text-link" onClick={() => shop()}>VIEW ALL <Icon name="arrowUp" size={17}/></button></div>
           <div className="category-grid">{categories.map((cat, index) => {
-            const item = products.find(p => p.category === cat)
-            const picture = item?.image ?? (index % 2 === 0 ? heroImage : editorialImage)
-            return <button className={`category-card category-${index}`} key={cat} onClick={() => shop(cat)}><Photo src={picture} alt={`${cat} products`}/><div className="category-overlay"><span className="category-small">0{index + 1} / THE EDIT</span><h3>{cat}</h3><span className="category-arrow"><Icon name="arrowUp" size={20}/></span></div></button>
+            const inCategory = products.filter(p => p.category === cat)
+            const picture = inCategory[0]?.image ?? (index % 2 === 0 ? heroImage : editorialImage)
+            return <button className={`category-card category-${index}`} key={cat} onClick={() => shop(cat)}><Photo src={picture} alt={`${cat} products`}/><div className="category-overlay"><span className="category-small">{inCategory.length ? `${inCategory.length} ${inCategory.length === 1 ? 'PRODUCT' : 'PRODUCTS'}` : 'COMING SOON'}</span><h3>{cat}</h3><span className="category-arrow"><Icon name="arrowUp" size={20}/></span></div></button>
           })}</div>
         </section>
-        <section className="section featured"><div className="container"><div className="section-head"><div><span className="eyebrow">THE CURRENT OBSESSIONS</span><h2>Made to be <em>loved.</em></h2><p>Everyday upgrades worth making room for.</p></div><button className="text-link" onClick={() => shop()}>SHOP THE EDIT <Icon name="arrow" size={17}/></button></div>{cards(featured)}</div></section>
-        <section className="editorial container"><div className="editorial-photo"><Photo src={editorialImage} alt="Lifestyle accessories"/><span className="editorial-photo-tag">YOUR WORLD, YOUR WAY</span></div><div className="editorial-copy"><span className="eyebrow">NOTHING ORDINARY</span><h2>TECH, WITH<br/><em>A LITTLE</em><br/>FEELING.</h2><p>Beautifully chosen accessories that fit into real lives. Practical things, but a lot more personal.</p><button className="btn btn-dark" onClick={() => shop()}>Find your next favourite <Icon name="arrow" size={18}/></button><span className="editorial-index">002 — THE EVERYDAY COLLECTION</span></div></section>
-        <section className="section container"><div className="section-head"><div><span className="eyebrow">MORE TO EXPLORE</span><h2>Keep your <em>options open.</em></h2></div><button className="text-link" onClick={() => shop()}>SEE EVERYTHING <Icon name="arrow" size={17}/></button></div>{cards(products.slice(4, 8))}</section>
-        <section className="manifesto"><div className="container manifesto-inner"><div><Icon name="truck" size={28}/><strong>DELIVERED WITH CARE.</strong><span>Free delivery above Rs. 6,000</span></div><div><Icon name="shield" size={28}/><strong>SHOP WITH CONFIDENCE.</strong><span>Clear product information</span></div><div><Icon name="spark" size={28}/><strong>EVERYDAY, ELEVATED.</strong><span>Thoughtful accessories</span></div></div></section>
-        <section className="newsletter"><div className="container"><div><span className="eyebrow">A LITTLE SOMETHING EXTRA</span><h2>GOOD EMAILS.<br/><em>GREAT FINDS.</em></h2><p>Be the first to hear about new pieces. Newsletter is a demo.</p></div><form onSubmit={e => { e.preventDefault(); notify('Newsletter is a frontend demo') }}><input type="email" aria-label="Newsletter email" placeholder="Your email address" required/><button type="submit">SIGN ME UP <Icon name="arrow" size={18}/></button></form></div></section>
+        <section className="section featured"><div className="container"><div className="section-head"><div><span className="eyebrow">BESTSELLERS</span><h2>Made to be <em>loved.</em></h2><p>The pieces our customers keep coming back for.</p></div><button className="text-link" onClick={() => shop()}>SHOP ALL <Icon name="arrow" size={17}/></button></div>{cards(featured)}</div></section>
+        <section className="editorial container"><div className="editorial-photo"><Photo src={editorialImage} alt="Lifestyle accessories"/><span className="editorial-photo-tag">YOUR WORLD, YOUR WAY</span></div><div className="editorial-copy"><span className="eyebrow">NOTHING ORDINARY</span><h2>TECH, WITH<br/><em>A LITTLE</em><br/>FEELING.</h2><p>Beautifully chosen accessories that fit into real lives. Practical things, but a lot more personal.</p><button className="btn btn-dark" onClick={() => shop()}>Find your next favourite <Icon name="arrow" size={18}/></button></div></section>
+        <section className="section container"><div className="section-head"><div><span className="eyebrow">NEW IN</span><h2>Fresh <em>arrivals.</em></h2></div><button className="text-link" onClick={() => shop()}>SEE EVERYTHING <Icon name="arrow" size={17}/></button></div>{cards([...products].reverse().slice(0, 4))}</section>
+        <section className="manifesto"><div className="container manifesto-inner"><div><Icon name="truck" size={28}/><strong>FREE DELIVERY</strong><span>On every order over Rs. 6,000</span></div><div><Icon name="shield" size={28}/><strong>CASH ON DELIVERY</strong><span>Pay when your order arrives</span></div><div><Icon name="package" size={28}/><strong>EASY RETURNS</strong><span>7 days to change your mind</span></div></div></section>
+        <section className="newsletter"><div className="container"><div><span className="eyebrow">JOIN THE LIST</span><h2>GOOD EMAILS.<br/><em>GREAT FINDS.</em></h2><p>New arrivals, restocks and member-only offers. No spam, unsubscribe any time.</p></div>{newsletterForm('large')}</div></section>
       </>}
 
       {page === 'shop' && <section className="section container inner-page">
-        {heading('THE COMPLETE EDIT', 'Find your next favourite.', 'Beautifully considered accessories for every side of your day.')}
-        <div className="shop-toolbar"><label className="search-field"><Icon name="search" size={19}/><input ref={searchInput} type="search" value={search} onChange={e => setSearch(e.target.value)} placeholder="Search products or categories..."/></label><select aria-label="Sort products" value={sort} onChange={e => setSort(e.target.value)}><option value="featured">Featured</option><option value="low">Price: low to high</option><option value="high">Price: high to low</option><option value="rating">Top rated</option><option value="new">Newest</option></select></div>
-        <div className="filter-pills">{(['All', ...categories] as (Category | 'All')[]).map(c => <button key={c} className={category === c ? 'selected' : ''} onClick={() => setCategory(c)}>{c === 'All' ? 'All products' : c}</button>)}</div>
-        <div className="shop-results"><span><Icon name="filter" size={16}/> {shopProducts.length} products</span><div>{devices.map(d => <button key={d} className={device === d ? 'selected' : ''} onClick={() => setDevice(d)}>{d === 'All' ? 'All devices' : d}</button>)}</div></div>
-        {shopProducts.length || loading ? cards(shopProducts, 8) : empty('Nothing like that yet.', 'Try a different search or category.')}
+        {heading(category === 'All' ? 'THE COMPLETE COLLECTION' : 'SHOP BY CATEGORY', category === 'All' ? 'Shop all.' : `${category}.`, 'Everyday tech accessories, delivered to your door.')}
+        <div className="shop-toolbar"><label className="search-field"><Icon name="search" size={19}/><input ref={searchInput} type="search" value={search} onChange={e => setSearch(e.target.value)} placeholder="Search products..." aria-label="Search products"/></label><select aria-label="Sort products" value={sort} onChange={e => setSort(e.target.value)}><option value="featured">Featured</option><option value="low">Price: low to high</option><option value="high">Price: high to low</option><option value="rating">Top rated</option><option value="new">Newest</option></select></div>
+        <div className="filter-pills">{(['All', ...categories] as (Category | 'All')[]).map(c => <button key={c} className={category === c ? 'selected' : ''} onClick={() => filterCategory(c)}>{c === 'All' ? 'All products' : c}</button>)}</div>
+        <div className="shop-results"><span><Icon name="filter" size={16}/> {shopProducts.length} {shopProducts.length === 1 ? 'product' : 'products'}</span><div>{devices.map(d => <button key={d} className={device === d ? 'selected' : ''} onClick={() => setDevice(d)}>{d === 'All' ? 'All devices' : d}</button>)}</div></div>
+        {shopProducts.length || loading ? cards(shopProducts, 8) : empty('No products found.', 'Try a different search, category or device.')}
       </section>}
 
+      {page === 'product' && !selected && <section className="section container inner-page">{loading ? cards([], 4) : <div className="empty-state"><div className="empty-icon"><Icon name="search" size={30}/></div><h2>Product not found.</h2><p>This product may have sold out or been removed.</p><button className="btn btn-dark" onClick={() => shop()}>Browse the shop <Icon name="arrow" size={17}/></button></div>}</section>}
       {page === 'product' && selected && <section className="section container inner-page">
         <div className="breadcrumbs"><button onClick={() => shop()}>Shop all</button><Icon name="chevron" size={13}/><button onClick={() => shop(selected.category)}>{selected.category}</button><Icon name="chevron" size={13}/>{selected.name}</div>
         <div className="product-detail"><div className={`detail-photo tone-${selected.tone}`}><Photo src={selected.image} alt={selected.name} eager/>{selected.badge && <span className="product-badge">{selected.badge}</span>}</div>
-          <div className="detail-copy"><span className="eyebrow">AURAWIRE / {selected.category.toUpperCase()}</span><h1>{selected.name}<span>.</span></h1><p className="detail-subtitle">{selected.subtitle}</p><div className="detail-rating"><Icon name="star" size={16} filled/> {selected.rating.toFixed(1)} <span>Sample rating</span></div><div className="detail-prices"><strong>{money(selected.price)}</strong>{selected.oldPrice != null && <del>{money(selected.oldPrice)}</del>}</div><p className="detail-desc">{selected.description}</p>
-            <div className="detail-label">CHOOSE FINISH <strong>{selectedColor}</strong></div><div className="color-buttons">{selected.colors.map(c => <button key={c} className={selectedColor === c ? 'selected' : ''} onClick={() => setSelectedColor(c)}>{c}</button>)}</div>
-            <div className="purchase-actions"><div className="qty-stepper"><button aria-label="Decrease quantity" onClick={() => setQty(Math.max(1, qty - 1))}><Icon name="minus" size={16}/></button><span>{qty}</span><button aria-label="Increase quantity" onClick={() => setQty(Math.min(selected.stock, qty + 1))}><Icon name="plus" size={16}/></button></div><button className="btn btn-dark add-main" disabled={selected.stock <= 0} onClick={() => addToCart(selected, selectedColor, qty)}><Icon name="bag" size={18}/> {selected.stock ? 'Add to bag' : 'Sold out'} <Icon name="arrow" size={17}/></button><button className={`detail-wish ${wishlist.includes(selected.id) ? 'is-liked' : ''}`} onClick={() => toggleWish(selected.id)} aria-label="Toggle wishlist"><Icon name="heart" size={20} filled={wishlist.includes(selected.id)}/></button></div>
-            <div className="detail-service"><span><Icon name="check" size={16}/> {selected.stock} in stock</span><span><Icon name="truck" size={18}/> Free shipping over Rs. 6,000</span></div>
+          <div className="detail-copy"><span className="eyebrow">{selected.category.toUpperCase()}</span><h1>{selected.name}<span>.</span></h1><p className="detail-subtitle">{selected.subtitle}</p><div className="detail-rating"><Icon name="star" size={16} filled/> {selected.rating.toFixed(1)} <span>out of 5</span></div><div className="detail-prices"><strong>{money(selected.price)}</strong>{selected.oldPrice != null && <del>{money(selected.oldPrice)}</del>}{selected.oldPrice != null && selected.oldPrice > selected.price && <span className="price-save">Save {money(selected.oldPrice - selected.price)}</span>}</div><p className="detail-desc">{selected.description}</p>
+            {selected.colors.length > 1 && <><div className="detail-label">COLOUR <strong>{selectedFinish}</strong></div><div className="color-buttons">{selected.colors.map(c => <button key={c} className={selectedFinish === c ? 'selected' : ''} onClick={() => setSelectedColor(c)}>{c}</button>)}</div></>}
+            <div className="purchase-actions"><div className="qty-stepper"><button aria-label="Decrease quantity" onClick={() => setQty(Math.max(1, qty - 1))}><Icon name="minus" size={16}/></button><span>{qty}</span><button aria-label="Increase quantity" onClick={() => setQty(Math.max(1, Math.min(selected.stock, qty + 1)))}><Icon name="plus" size={16}/></button></div><button className="btn btn-dark add-main" disabled={selected.stock <= 0} onClick={() => addToCart(selected, selectedFinish, qty)}><Icon name="bag" size={18}/> {selected.stock ? 'Add to bag' : 'Sold out'} <Icon name="arrow" size={17}/></button><button className={`detail-wish ${wishlist.includes(selected.id) ? 'is-liked' : ''}`} onClick={() => toggleWish(selected.id)} aria-label={wishlist.includes(selected.id) ? 'Remove from wishlist' : 'Add to wishlist'}><Icon name="heart" size={20} filled={wishlist.includes(selected.id)}/></button></div>
+            <div className="detail-service"><span><Icon name="check" size={16}/> {selected.stock <= 0 ? 'Out of stock' : selected.stock < 25 ? `Only ${selected.stock} left` : 'In stock, ready to ship'}</span><span><Icon name="truck" size={18}/> Free delivery over Rs. 6,000</span><span><Icon name="shield" size={17}/> Cash on Delivery</span></div>
           </div>
-        </div><div className="spec-layout"><div><span className="eyebrow">THE DETAILS</span><h2>Carefully<br/><em>considered.</em></h2><p>{selected.description}</p></div><div><h3>Features</h3>{selected.features.map(f => <p key={f}><Icon name="check" size={17}/> {f}</p>)}<h3>Device compatibility</h3><p>{selected.compatibility}</p></div></div>
-        <div className="section-head related-head"><div><span className="eyebrow">WHILE YOU'RE HERE</span><h2>You might also <em>like.</em></h2></div></div>{cards(products.filter(p => p.id !== selected.id).slice(0, 4))}
+        </div><div className="spec-layout"><div><span className="eyebrow">THE DETAILS</span><h2>Carefully<br/><em>considered.</em></h2><p>{selected.description}</p></div><div>{selected.features.length > 0 && <><h3>Features</h3>{selected.features.map(f => <p key={f}><Icon name="check" size={17}/> {f}</p>)}</>}<h3>Device compatibility</h3><p>{selected.compatibility}</p><h3>Delivery & returns</h3><p className="spec-text">Delivered in 2–5 working days. Free delivery on orders over Rs. 6,000. Returns accepted within 7 days of delivery. <button className="inline-link" onClick={() => go('help')}>Learn more</button></p></div></div>
+        <div className="section-head related-head"><div><span className="eyebrow">YOU MAY ALSO LIKE</span><h2>Pairs well <em>with.</em></h2></div></div>{cards([...products.filter(p => p.id !== selected.id && p.category === selected.category), ...products.filter(p => p.id !== selected.id && p.category !== selected.category)].slice(0, 4))}
       </section>}
 
-      {page === 'wishlist' && <section className="section container inner-page">{heading('YOUR PERSONAL EDIT', 'Saved for later.', 'Your favourites, all in one place.')}{products.some(p => wishlist.includes(p.id)) ? cards(products.filter(p => wishlist.includes(p.id))) : empty('Nothing saved just yet.', 'Tap the heart on products you love and find them here.')}</section>}
+      {page === 'wishlist' && <section className="section container inner-page">{heading('YOUR WISHLIST', 'Saved for later.', 'Your favourites, all in one place.')}{products.some(p => wishlist.includes(p.id)) ? cards(products.filter(p => wishlist.includes(p.id))) : empty('Your wishlist is empty.', 'Tap the heart on any product to save it here.')}</section>}
 
       {page === 'checkout' && <section className="section container inner-page">
-        {heading('ALMOST YOURS', 'Checkout.', session ? 'Confirm your delivery details for your account order.' : 'No account needed. Complete your delivery details and continue as a guest.')}
+        {heading('SECURE CHECKOUT', 'Checkout.', session ? 'Confirm your delivery details to place your order.' : 'No account needed. Enter your delivery details to check out as a guest.')}
         {detailedCart.length ? <div className="checkout-layout"><form className="checkout-form" onSubmit={placeOrder}>
-          <h3>01 / YOUR CONTACT</h3><div className="form-grid"><label>Full name<input required value={profile.name} onChange={e => setProfile(p => ({ ...p, name: e.target.value }))} placeholder="Your name"/></label><label>Email<input type="email" required value={profile.email} onChange={e => setProfile(p => ({ ...p, email: e.target.value }))} placeholder="you@example.com"/></label><label>Phone<input required value={profile.phone} onChange={e => setProfile(p => ({ ...p, phone: e.target.value }))} placeholder="03XX XXXXXXX"/></label></div>
-          <h3>02 / DELIVERY ADDRESS</h3><div className="form-grid"><label className="full-field">Street address<input required value={profile.address} onChange={e => setProfile(p => ({ ...p, address: e.target.value }))} placeholder="House, street, area"/></label><label>City<input required value={profile.city} onChange={e => setProfile(p => ({ ...p, city: e.target.value }))} placeholder="City"/></label></div>
-          <h3>03 / PAYMENT METHOD</h3><div className="payment-options">{['Cash on Delivery', 'Online Payment (Demo)'].map(method => <label key={method} className={payment === method ? 'selected' : ''}><input type="radio" disabled={method !== 'Cash on Delivery'} checked={payment === method} onChange={() => setPayment(method)}/>{method}</label>)}</div>
-          <p className="demo-alert"><Icon name="shield" size={20}/> {session ? 'Your account order will be saved in the database.' : 'Guest checkout: No account required. Save your order number after placing the order.'} Cash on Delivery only; no online payment is processed.</p><button className="btn btn-dark checkout-submit" type="submit" disabled={checkoutBusy}>{checkoutBusy ? 'Placing order...' : 'Place Cash on Delivery order'} — {money(total)} <Icon name="arrow" size={18}/></button>
-        </form>{summary}</div> : empty('Your bag is empty.', 'Discover a few favourites before checking out.')}
+          <h3>01 / CONTACT</h3><div className="form-grid"><label>Full name<input required autoComplete="name" value={profile.name} onChange={e => setProfile(p => ({ ...p, name: e.target.value }))} placeholder="Your name"/></label><label>Email<input type="email" required autoComplete="email" value={profile.email} onChange={e => setProfile(p => ({ ...p, email: e.target.value }))} placeholder="you@example.com"/></label><label>Phone<input required type="tel" autoComplete="tel" pattern="[0-9 +\-]{10,15}" title="Enter a valid phone number, e.g. 0300 1234567" value={profile.phone} onChange={e => setProfile(p => ({ ...p, phone: e.target.value }))} placeholder="03XX XXXXXXX"/></label></div>
+          <h3>02 / DELIVERY ADDRESS</h3><div className="form-grid"><label className="full-field">Street address<input required autoComplete="street-address" value={profile.address} onChange={e => setProfile(p => ({ ...p, address: e.target.value }))} placeholder="House, street, area"/></label><label>City<input required autoComplete="address-level2" value={profile.city} onChange={e => setProfile(p => ({ ...p, city: e.target.value }))} placeholder="City"/></label></div>
+          <h3>03 / PAYMENT</h3><div className="payment-options"><label className="selected"><input type="radio" checked readOnly/>Cash on Delivery<small>Pay in cash when your order arrives.</small></label></div>
+          <p className="checkout-note"><Icon name="shield" size={20}/> {session ? 'You can follow this order in your account.' : "You'll get an order number to track your delivery."} Our team may call to confirm your order before dispatch.</p><button className="btn btn-dark checkout-submit" type="submit" disabled={checkoutBusy}>{checkoutBusy ? 'Placing your order...' : 'Place order'} — {money(total)} <Icon name="arrow" size={18}/></button>
+        </form>{summary}</div> : empty('Your bag is empty.', 'Add a few favourites before checking out.')}
       </section>}
 
       {page === 'orders' && <section className="section container inner-page">
-        {heading('YOUR ORDER HISTORY', session ? 'On its way.' : 'Order received.', session ? 'Orders saved securely in your account.' : 'Guest order confirmed. Save your order number; guest history will disappear when you refresh.')}
-        {orders.length ? <div className="orders-list">{orders.map(order => <article className="order-card" key={order.id}><div className="order-top"><div><span className="eyebrow">ORDER {order.id}</span><h3>{order.date}</h3><p>{order.name} · {order.payment}</p></div><span className="status-chip">{order.status}</span></div><div className="progress-track">{statuses.map((status, index) => <div key={status} className={statuses.indexOf(order.status) >= index ? 'complete' : ''}><span><Icon name="check" size={13}/></span><small>{status}</small></div>)}</div><div className="order-items">{order.items.map((line, index) => <span key={`${order.id}-${index}`}>{products.find(p => p.id === line.id)?.name ?? 'Accessory'} × {line.qty}</span>)}</div><div className="order-bottom"><span>{order.address}</span><strong>{money(order.total)}</strong></div></article>)}</div> : empty('No orders yet.', session ? 'Place a Cash on Delivery order to see it here.' : 'You can check out as a guest without creating an account.')}
+        {heading('MY ORDERS', session ? 'Your orders.' : 'Order confirmed.', session ? 'Follow every order from confirmation to delivery.' : 'Thank you for shopping with us. Save your order number — you can track it any time.')}
+        {orders.length ? <div className="orders-list">{orders.map(orderCard)}</div> : empty('No orders yet.', session ? 'When you place an order, it will appear here.' : 'Placed an order as a guest? Use Track your order with your order number.')}
+        {!session && <p className="orders-footnote"><button className="inline-link" onClick={() => go('track')}>Track an order</button> · <button className="inline-link" onClick={() => go('profile')}>Sign in</button> to see all your orders in one place.</p>}
       </section>}
 
+      {page === 'track' && <section className="section container inner-page">
+        {heading('ORDER TRACKING', 'Track your order.', 'Enter your order number and the phone number you used at checkout.')}
+        <div className="track-layout"><form className="track-form" onSubmit={trackOrder}><label>Order number<input required value={trackNumber} onChange={e => setTrackNumber(e.target.value)} placeholder="e.g. AW-12"/></label><label>Phone number<input required type="tel" value={trackPhone} onChange={e => setTrackPhone(e.target.value)} placeholder="03XX XXXXXXX"/></label>{trackError && <p className="auth-error" role="alert">{trackError}</p>}<button className="btn btn-dark" type="submit" disabled={trackBusy}>{trackBusy ? 'Finding your order...' : 'Track order'} <Icon name="arrow" size={17}/></button></form>
+          {trackResult ? <div className="orders-list">{orderCard(trackResult)}</div> : <div className="track-hint"><Icon name="package" size={28}/><p>Your order number starts with <strong>AW-</strong> and is shown on your order confirmation.</p></div>}</div>
+      </section>}
+
+      {page === 'help' && <section className="section container inner-page">
+        {heading('CUSTOMER CARE', 'Help & FAQ.', 'Everything you need to know about ordering from AuraWire.')}
+        <div className="help-grid">
+          <article><Icon name="truck" size={24}/><h3>Delivery</h3><p>Orders are delivered in 2–5 working days across Pakistan. Delivery is free on orders over Rs. 6,000; otherwise a flat Rs. 250 applies.</p></article>
+          <article><Icon name="shield" size={24}/><h3>Payment</h3><p>We accept Cash on Delivery. You pay the courier in cash when your order arrives — no card details needed.</p></article>
+          <article><Icon name="package" size={24}/><h3>Returns</h3><p>Changed your mind? Unused items in their original packaging can be returned within 7 days of delivery.</p></article>
+          <article><Icon name="search" size={24}/><h3>Order tracking</h3><p>Signed-in customers can see every order in their account. Guests can <button className="inline-link" onClick={() => go('track')}>track an order</button> with the order number and phone number.</p></article>
+        </div>
+        <div className="faq-list">
+          <details><summary>How do I know which accessories fit my phone?</summary><p>Every product page lists device compatibility. You can also filter the shop by Apple, Samsung or Google.</p></details>
+          <details><summary>Can I change or cancel my order?</summary><p>Orders can be changed or cancelled until they are marked as Shipped. Use Track your order to check the current status.</p></details>
+          <details><summary>Do I need an account to order?</summary><p>No. You can check out as a guest. With an account, your bag, wishlist and order history are saved across devices.</p></details>
+          <details><summary>When will my order be confirmed?</summary><p>Straight away — you'll see your order number on screen. Our team may call your phone number to confirm before dispatch.</p></details>
+        </div>
+      </section>}
+
+      {page === 'notfound' && <section className="section container inner-page"><div className="empty-state"><div className="empty-icon"><Icon name="search" size={30}/></div><h2>Page not found.</h2><p>The page you're looking for doesn't exist or has moved.</p><button className="btn btn-dark" onClick={() => go('home')}>Back to home <Icon name="arrow" size={17}/></button></div></section>}
+
       {page === 'profile' && (session ? <section className="section container inner-page">
-        {heading('YOUR SPACE', 'Your account.', 'Your login is verified using ASP.NET Core Identity.')}
-        <div className="profile-layout"><aside className="profile-sidebar"><div className="profile-avatar"><Icon name="user" size={30}/></div><h3>{profile.name || 'Hello there.'}</h3><p>{session.email}</p>{isAdmin && <button onClick={() => go('admin')}><Icon name="shield" size={17}/> Admin dashboard <Icon name="chevron" size={16}/></button>}{adminCheckError && <p className="demo-alert" role="alert">{adminCheckError}</p>}<button onClick={() => go('orders')}><Icon name="package" size={17}/> Orders <Icon name="chevron" size={16}/></button><button onClick={() => go('wishlist')}><Icon name="heart" size={17}/> Wishlist <Icon name="chevron" size={16}/></button><button onClick={logout}><Icon name="x" size={17}/> Sign out <Icon name="chevron" size={16}/></button></aside>
-          <form className="profile-form" onSubmit={event => { event.preventDefault(); notify('Profile saved in this browser') }}><span className="eyebrow">PERSONAL DETAILS</span><h2>Keep it current.</h2><p>Signed in as {session.email}. Your delivery profile is saved only in this browser. Cart, wishlist and orders use the database.</p><div className="form-grid"><label>Full name<input value={profile.name} onChange={e => setProfile(p => ({ ...p, name: e.target.value }))}/></label><label>Account email<input type="email" value={session.email} readOnly/></label><label>Phone<input value={profile.phone} onChange={e => setProfile(p => ({ ...p, phone: e.target.value }))}/></label><label>City<input value={profile.city} onChange={e => setProfile(p => ({ ...p, city: e.target.value }))}/></label><label className="full-field">Address<input value={profile.address} onChange={e => setProfile(p => ({ ...p, address: e.target.value }))}/></label></div><button className="btn btn-dark" type="submit">Save profile <Icon name="arrow" size={17}/></button></form>
+        {heading('MY ACCOUNT', `Hello${profile.name ? `, ${profile.name.split(' ')[0]}` : ''}.`, 'Manage your details, orders and wishlist.')}
+        <div className="profile-layout"><aside className="profile-sidebar"><div className="profile-avatar"><Icon name="user" size={30}/></div><h3>{profile.name || 'Welcome back'}</h3><p>{session.email}</p>{isAdmin && <button onClick={() => go('admin')}><Icon name="shield" size={17}/> Admin dashboard <Icon name="chevron" size={16}/></button>}{adminCheckError && <p className="demo-alert" role="alert">{adminCheckError}</p>}<button onClick={() => go('orders')}><Icon name="package" size={17}/> My orders <Icon name="chevron" size={16}/></button><button onClick={() => go('wishlist')}><Icon name="heart" size={17}/> Wishlist <Icon name="chevron" size={16}/></button><button onClick={logout}><Icon name="x" size={17}/> Sign out <Icon name="chevron" size={16}/></button></aside>
+          <form className="profile-form" onSubmit={event => { event.preventDefault(); notify('Your details have been saved') }}><span className="eyebrow">DELIVERY DETAILS</span><h2>Keep it current.</h2><p>We'll fill these in for you at checkout.</p><div className="form-grid"><label>Full name<input autoComplete="name" value={profile.name} onChange={e => setProfile(p => ({ ...p, name: e.target.value }))}/></label><label>Account email<input type="email" value={session.email} readOnly/></label><label>Phone<input type="tel" autoComplete="tel" value={profile.phone} onChange={e => setProfile(p => ({ ...p, phone: e.target.value }))}/></label><label>City<input autoComplete="address-level2" value={profile.city} onChange={e => setProfile(p => ({ ...p, city: e.target.value }))}/></label><label className="full-field">Address<input autoComplete="street-address" value={profile.address} onChange={e => setProfile(p => ({ ...p, address: e.target.value }))}/></label></div><button className="btn btn-dark" type="submit">Save details <Icon name="arrow" size={17}/></button></form>
         </div>
       </section> : <section className="section container inner-page">
-        {heading('YOUR AURAWIRE ACCOUNT', 'Your space.', 'Sign in or create an account to continue.')}
-        <div className="auth-layout"><div className="auth-story"><span className="eyebrow">A LITTLE MORE PERSONAL</span><h2>Good things<br/><em>start here.</em></h2><p>Your products, your picks, your everyday edit. Sign in to see your account.</p><div className="auth-story-foot"><Icon name="shield" size={22}/> Secured with ASP.NET Core Identity</div></div>
-          <div className="auth-panel"><span className="eyebrow">AURAWIRE ACCOUNT</span><h2>{authMode === 'login' ? 'Welcome back.' : 'Join AuraWire.'}</h2><p>{authMode === 'login' ? 'Sign in to access your account.' : 'Create an account in a few seconds.'}</p><div className="auth-tabs" role="group" aria-label="Login or register"><button type="button" className={authMode === 'login' ? 'active' : ''} onClick={() => { setAuthMode('login'); setAuthError('') }}>Sign in</button><button type="button" className={authMode === 'register' ? 'active' : ''} onClick={() => { setAuthMode('register'); setAuthError('') }}>Create account</button></div>
-            <form className="auth-form" onSubmit={submitAuth}><label>Email address<input required type="email" autoComplete="email" placeholder="you@example.com" value={authEmail} onChange={e => setAuthEmail(e.target.value)}/></label><label>Password<input required type="password" autoComplete={authMode === 'register' ? 'new-password' : 'current-password'} minLength={authMode === 'register' ? 8 : undefined} placeholder="Enter password" value={authPassword} onChange={e => setAuthPassword(e.target.value)}/></label>{authMode === 'register' && <small className="auth-help">Use 8+ characters, uppercase, lowercase, a number and a special character.</small>}{authError && <p className="auth-error" role="alert">{authError}</p>}<button className="btn btn-dark auth-submit" disabled={authBusy} type="submit">{authBusy ? 'Please wait...' : authMode === 'login' ? 'Sign in' : 'Create account'} <Icon name="arrow" size={17}/></button><p className="auth-footnote">Signed-in cart, wishlist and orders use the database. Guest selections stay in this browser and do not automatically transfer when you log in.</p></form>
+        {heading('MY ACCOUNT', authMode === 'login' ? 'Sign in.' : 'Create an account.', 'Save your bag, wishlist and orders across all your devices.')}
+        <div className="auth-layout"><div className="auth-story"><span className="eyebrow">MEMBER BENEFITS</span><h2>Good things<br/><em>start here.</em></h2><p>Faster checkout, order tracking in one place, and first access to new arrivals and offers.</p><div className="auth-story-foot"><Icon name="shield" size={22}/> Your details are kept private and secure</div></div>
+          <div className="auth-panel"><span className="eyebrow">AURAWIRE ACCOUNT</span><h2>{authMode === 'login' ? 'Welcome back.' : 'Join AuraWire.'}</h2><p>{authMode === 'login' ? 'Sign in to your account.' : 'It only takes a few seconds.'}</p><div className="auth-tabs" role="group" aria-label="Sign in or create account"><button type="button" className={authMode === 'login' ? 'active' : ''} onClick={() => { setAuthMode('login'); setAuthError('') }}>Sign in</button><button type="button" className={authMode === 'register' ? 'active' : ''} onClick={() => { setAuthMode('register'); setAuthError('') }}>Create account</button></div>
+            <form className="auth-form" onSubmit={submitAuth}><label>Email address<input required type="email" autoComplete="email" placeholder="you@example.com" value={authEmail} onChange={e => setAuthEmail(e.target.value)}/></label><label>Password<input required type="password" autoComplete={authMode === 'register' ? 'new-password' : 'current-password'} minLength={authMode === 'register' ? 8 : undefined} placeholder="Enter password" value={authPassword} onChange={e => setAuthPassword(e.target.value)}/></label>{authMode === 'register' && <small className="auth-help">Use 8+ characters with an uppercase letter, a lowercase letter, a number and a symbol.</small>}{authError && <p className="auth-error" role="alert">{authError}</p>}<button className="btn btn-dark auth-submit" disabled={authBusy} type="submit">{authBusy ? 'Please wait...' : authMode === 'login' ? 'Sign in' : 'Create account'} <Icon name="arrow" size={17}/></button><p className="auth-footnote">Items you saved before signing in stay on this device.</p></form>
           </div>
         </div>
       </section>)}
 
+      {page === 'admin' && !(session && isAdmin) && <section className="section container inner-page"><div className="empty-state"><div className="empty-icon"><Icon name="shield" size={30}/></div><h2>Admins only.</h2><p>Please sign in with an admin account to open the dashboard.</p><button className="btn btn-dark" onClick={() => go('profile')}>Sign in <Icon name="arrow" size={17}/></button></div></section>}
       {page === 'admin' && session && isAdmin && <section className="section container inner-page">
-        {heading('THE CONTROL ROOM', 'Admin overview.', 'Products and customer orders are saved in the database.')}
-        <div className="admin-warning"><Icon name="shield" size={20}/> Admin access is server verified. Testing only; configure production payments and security before public deployment.</div>
-        <div className="stats-grid"><div><small>PRODUCTS</small><strong>{products.length}</strong><span>In the database</span></div><div><small>ORDERS</small><strong>{adminOrders.length}</strong><span>In the database</span></div><div><small>ORDER VALUE</small><strong>{money(adminOrders.reduce((sum, order) => sum + order.total, 0))}</strong><span>Database order totals</span></div><div><small>LOW STOCK</small><strong>{products.filter(p => p.stock < 25).length}</strong><span>Under 25 units</span></div></div>
-        <section className="admin-panel"><div className="admin-panel-heading"><div><span className="eyebrow">CATALOG MANAGEMENT</span><h2>Products</h2></div></div><form className="admin-add" onSubmit={addNewProduct}><input required placeholder="Product name" aria-label="Product name" value={newName} onChange={e => setNewName(e.target.value)}/><select value={newCategory} aria-label="Product category" onChange={e => setNewCategory(e.target.value as Category)}>{categories.map(cat => <option key={cat}>{cat}</option>)}</select><input required type="number" min="1" placeholder="Price" aria-label="Price" value={newPrice} onChange={e => setNewPrice(e.target.value)}/><input required type="number" min="0" placeholder="Stock" aria-label="Stock" value={newStock} onChange={e => setNewStock(e.target.value)}/><label className="admin-photo-picker"><Icon name="plus" size={16}/>{newImageFile ? newImageFile.name : 'Choose product picture *'}<input ref={newImageInput} type="file" accept="image/jpeg,image/png,image/webp" disabled={newProductBusy} aria-label="Upload new product picture" onChange={event => chooseNewProductPicture(event.currentTarget.files?.[0] ?? null)}/></label><button className="btn btn-dark" disabled={newProductBusy || !newImageFile} type="submit"><Icon name="plus" size={16}/>{newProductBusy ? 'Saving...' : 'Add product'}</button>{newImagePreview && <div className="admin-upload-preview"><img src={newImagePreview} alt="New product picture preview"/><span>Selected picture ready to upload</span><button type="button" onClick={() => chooseNewProductPicture(null)}>Remove</button></div>}</form>
-          <div className="table-scroll"><table><thead><tr><th>PRODUCT</th><th>CATEGORY</th><th>PRICE</th><th>STOCK</th><th>MANAGE</th></tr></thead><tbody>{products.map(p => <tr key={p.id}><td><div className="table-product"><Photo src={p.image} alt={p.name}/><div><strong>{p.name}</strong><small>#{p.id}</small></div></div></td><td>{p.category}</td><td>{adminEdit === p.id ? <input className="table-input" type="number" value={adminPrice} onChange={e => setAdminPrice(e.target.value)}/> : money(p.price)}</td><td>{adminEdit === p.id ? <input className="table-input" type="number" value={adminStock} onChange={e => setAdminStock(e.target.value)}/> : p.stock}</td><td>{adminEdit === p.id ? <><button className="table-action" onClick={() => void updateInventory(p.id)}>Save</button><button className="table-action" onClick={() => setAdminEdit(null)}>Cancel</button></> : <button className="table-action" onClick={() => { setAdminEdit(p.id); setAdminPrice(String(p.price)); setAdminStock(String(p.stock)) }}><Icon name="edit" size={15}/> Edit</button>}<label className="table-action admin-picture-action">{imageBusyId === p.id ? 'Uploading...' : 'Change photo'}<input type="file" accept="image/jpeg,image/png,image/webp" disabled={imageBusyId !== null} aria-label={`Change ${p.name} picture`} onChange={event => { const file = event.currentTarget.files?.[0]; if (file) void changeProductPicture(p.id, file); event.currentTarget.value = '' }}/></label><button className={`table-action table-delete ${deleteArmedId === p.id ? 'is-armed' : ''}`} onClick={() => void deleteProduct(p.id)} onBlur={() => setDeleteArmedId(null)}><Icon name="trash" size={15}/> {deleteArmedId === p.id ? 'Confirm delete' : 'Delete'}</button></td></tr>)}</tbody></table></div>
+        {heading('ADMIN', 'Store dashboard.', 'Manage products, stock and customer orders.')}
+        <div className="stats-grid"><div><small>PRODUCTS</small><strong>{products.length}</strong><span>{products.filter(p => p.stock <= 0).length} sold out</span></div><div><small>ORDERS</small><strong>{adminOrders.length}</strong><span>{adminOrders.filter(o => o.status !== 'Delivered').length} in progress</span></div><div><small>REVENUE</small><strong>{money(adminOrders.reduce((sum, order) => sum + order.total, 0))}</strong><span>All orders</span></div><div><small>LOW STOCK</small><strong>{products.filter(p => p.stock < 25).length}</strong><span>Under 25 units</span></div><div><small>SUBSCRIBERS</small><strong>{subscriberCount ?? '—'}</strong><span>Newsletter sign-ups</span></div></div>
+        <section className="admin-panel"><div className="admin-panel-heading"><div><span className="eyebrow">CATALOGUE</span><h2>Products</h2></div><button className="btn btn-dark" onClick={() => openEditor()}><Icon name="plus" size={16}/> Add product</button></div>
+          <div className="table-scroll"><table><thead><tr><th>PRODUCT</th><th>CATEGORY</th><th>PRICE</th><th>STOCK</th><th>MANAGE</th></tr></thead><tbody>{products.map(p => <tr key={p.id}><td><div className="table-product"><Photo src={p.image} alt={p.name}/><div><strong>{p.name}</strong><small>#{p.id}{p.badge ? ` · ${p.badge}` : ''}</small></div></div></td><td>{p.category}</td><td>{money(p.price)}{p.oldPrice != null && <small className="table-old-price">{money(p.oldPrice)}</small>}</td><td className={p.stock <= 0 ? 'stock-out' : p.stock < 25 ? 'stock-warn' : ''}>{p.stock}</td><td><button className="table-action" onClick={() => openEditor(p)}><Icon name="edit" size={15}/> Edit</button><label className="table-action admin-picture-action">{imageBusyId === p.id ? 'Uploading...' : 'Change photo'}<input type="file" accept="image/jpeg,image/png,image/webp" disabled={imageBusyId !== null} aria-label={`Change ${p.name} photo`} onChange={event => { const file = event.currentTarget.files?.[0]; if (file) void changeProductPicture(p.id, file); event.currentTarget.value = '' }}/></label><button className={`table-action table-delete ${deleteArmedId === p.id ? 'is-armed' : ''}`} onClick={() => void deleteProduct(p.id)} onBlur={() => setDeleteArmedId(null)}><Icon name="trash" size={15}/> {deleteArmedId === p.id ? 'Confirm delete' : 'Delete'}</button></td></tr>)}</tbody></table></div>
         </section>
-        <section className="admin-panel"><div className="admin-panel-heading"><div><span className="eyebrow">ORDER MANAGEMENT</span><h2>Orders</h2></div></div>{adminOrders.length ? <div className="table-scroll"><table><thead><tr><th>ORDER</th><th>CUSTOMER</th><th>VALUE</th><th>STATUS</th></tr></thead><tbody>{adminOrders.map(order => <tr key={order.id}><td>{order.id}</td><td>{order.name}</td><td>{money(order.total)}</td><td><select value={order.status} onChange={e => void updateOrderStatus(order.id, e.target.value as OrderStatus)}>{statuses.map(status => <option key={status}>{status}</option>)}</select></td></tr>)}</tbody></table></div> : <div className="admin-empty">No database orders yet.</div>}</section>
+        <section className="admin-panel"><div className="admin-panel-heading"><div><span className="eyebrow">FULFILMENT</span><h2>Orders</h2></div></div>{adminOrders.length ? <div className="table-scroll"><table><thead><tr><th>ORDER</th><th>DATE</th><th>CUSTOMER</th><th>ITEMS</th><th>VALUE</th><th>STATUS</th></tr></thead><tbody>{adminOrders.map(order => <tr key={order.id}><td>{order.id}</td><td>{order.date}</td><td>{order.name}<small className="table-sub">{order.address}</small></td><td>{order.items.reduce((sum, line) => sum + line.qty, 0)}</td><td>{money(order.total)}</td><td><select aria-label={`Status for ${order.id}`} value={order.status} onChange={e => void updateOrderStatus(order.id, e.target.value as OrderStatus)}>{statuses.map(status => <option key={status}>{status}</option>)}</select></td></tr>)}</tbody></table></div> : <div className="admin-empty">No orders yet. New orders will appear here.</div>}</section>
       </section>}
     </main>
 
-    <footer className="footer"><div className="container footer-grid"><div className="footer-brand"><button className="brand" onClick={() => go('home')}><span className="brand-mark">a<span>.</span></span><span className="brand-text">aura<span>wire</span><small>THE EVERYDAY EDIT</small></span></button><h2>Good design.<br/><em>Great everyday.</em></h2><p>Thoughtfully selected technology and accessories for the way you live.</p></div><div className="footer-links"><h4>EXPLORE</h4><button onClick={() => shop()}>Shop all</button>{categories.map(cat => <button key={cat} onClick={() => shop(cat)}>{cat}</button>)}</div><div className="footer-links"><h4>YOUR AURAWIRE</h4><button onClick={() => go('profile')}>My profile</button><button onClick={() => go('wishlist')}>Saved items</button><button onClick={() => go('orders')}>Track orders</button>{isAdmin && <button onClick={() => go('admin')}>Admin dashboard</button>}</div><div className="footer-news"><h4>STAY IN THE LOOP</h4><p>Just the interesting stuff — new arrivals, fresh ideas and better essentials.</p><form onSubmit={event => { event.preventDefault(); notify('Newsletter is a demo feature') }}><input type="email" placeholder="Email address" required aria-label="Footer newsletter email"/><button type="submit" aria-label="Subscribe"><Icon name="arrow" size={18}/></button></form></div></div><div className="container footer-bottom"><span>© {new Date().getFullYear()} AURAWIRE. DEVELOPMENT DEMO.</span><span>PHOTOGRAPHY VIA UNSPLASH</span><span>MADE TO FEEL DIFFERENT.</span></div></footer>
+    <footer className="footer"><div className="container footer-grid"><div className="footer-brand"><a className="brand" href="/" onClick={event => { event.preventDefault(); go('home') }}><span className="brand-mark">a<span>.</span></span><span className="brand-text">aura<span>wire</span><small>THE EVERYDAY EDIT</small></span></a><h2>Good design.<br/><em>Great everyday.</em></h2><p>Thoughtfully selected technology and accessories for the way you live.</p></div><div className="footer-links"><h4>SHOP</h4><button onClick={() => shop()}>Shop all</button>{categories.map(cat => <button key={cat} onClick={() => shop(cat)}>{cat}</button>)}</div><div className="footer-links"><h4>CUSTOMER CARE</h4><button onClick={() => go('track')}>Track your order</button><button onClick={() => go('help')}>Delivery & returns</button><button onClick={() => go('help')}>Help & FAQ</button><button onClick={() => go('profile')}>{session ? 'My account' : 'Sign in'}</button>{isAdmin && <button onClick={() => go('admin')}>Admin dashboard</button>}</div><div className="footer-news"><h4>STAY IN THE LOOP</h4><p>New arrivals, restocks and member-only offers, straight to your inbox.</p>{newsletterForm('small')}</div></div><div className="container footer-bottom"><span>© {new Date().getFullYear()} AuraWire. All rights reserved.</span><span>Cash on Delivery · Free delivery over Rs. 6,000</span><span>Made for the everyday.</span></div></footer>
+
+    {editorOpen && <div className="drawer-layer"><button className="drawer-backdrop" onClick={closeEditor} aria-label="Close product editor"/><aside className="cart-drawer editor-drawer" role="dialog" aria-modal="true" aria-label={editingId === null ? 'Add product' : 'Edit product'}><div className="drawer-head"><div><span className="eyebrow">CATALOGUE</span><h2>{editingId === null ? 'Add product' : 'Edit product'}</h2></div><button className="drawer-close" onClick={closeEditor} aria-label="Close"><Icon name="x" size={22}/></button></div>
+      <form className="editor-form" onSubmit={saveProduct}>
+        <label>Product name<input required maxLength={150} value={form.name} onChange={e => setField('name', e.target.value)} placeholder="e.g. Pulse Buds"/></label>
+        <label>Short tagline<input value={form.tagline} onChange={e => setField('tagline', e.target.value)} placeholder="e.g. True wireless earbuds"/></label>
+        <div className="editor-row"><label>Category<select value={form.category} onChange={e => setField('category', e.target.value)}>{categories.map(cat => <option key={cat}>{cat}</option>)}</select></label><label>Badge<select value={form.badge} onChange={e => setField('badge', e.target.value)}>{badges.map(badge => <option key={badge} value={badge}>{badge || 'None'}</option>)}</select></label></div>
+        <div className="editor-row"><label>Price (Rs.)<input required type="number" min="1" step="1" value={form.price} onChange={e => setField('price', e.target.value)}/></label><label>Was price (optional)<input type="number" min="1" step="1" value={form.oldPrice} onChange={e => setField('oldPrice', e.target.value)} placeholder="For sale items"/></label></div>
+        <div className="editor-row"><label>Stock<input required type="number" min="0" step="1" value={form.stock} onChange={e => setField('stock', e.target.value)}/></label><label>Rating (0–5)<input required type="number" min="0" max="5" step="0.1" value={form.rating} onChange={e => setField('rating', e.target.value)}/></label></div>
+        <label>Device compatibility<input value={form.compatibility} onChange={e => setField('compatibility', e.target.value)} placeholder="e.g. iPhone, Samsung Galaxy, Google Pixel"/></label>
+        <label>Description<textarea rows={4} value={form.description} onChange={e => setField('description', e.target.value)} placeholder="What makes this product great?"/></label>
+        <label className="admin-photo-picker"><Icon name="plus" size={16}/>{formImage ? formImage.name : editingId === null ? 'Choose product photo *' : 'Replace photo (optional)'}<input ref={formImageInput} type="file" accept="image/jpeg,image/png,image/webp" disabled={formBusy} aria-label="Product photo" onChange={event => chooseFormImage(event.currentTarget.files?.[0] ?? null)}/></label>
+        {formPreview && <div className="admin-upload-preview"><img src={formPreview} alt="Selected product photo preview"/><span>New photo selected</span><button type="button" onClick={() => chooseFormImage(null)}>Remove</button></div>}
+        <div className="editor-actions"><button className="btn btn-dark" type="submit" disabled={formBusy}>{formBusy ? 'Saving...' : editingId === null ? 'Add product' : 'Save changes'}</button><button type="button" className="drawer-continue" onClick={closeEditor}>Cancel</button></div>
+      </form></aside></div>}
 
     {drawer && <div className="drawer-layer"><button className="drawer-backdrop" onClick={() => setDrawer(false)} aria-label="Close shopping bag"/><aside className="cart-drawer" role="dialog" aria-modal="true" aria-label="Shopping bag"><div className="drawer-head"><div><span className="eyebrow">YOUR SELECTION</span><h2>Shopping bag <span>({cartCount})</span></h2></div><button className="drawer-close" onClick={() => setDrawer(false)} aria-label="Close bag"><Icon name="x" size={22}/></button></div>{detailedCart.length ? <><div className="drawer-items">{detailedCart.map(({ line, product }) => <div className="drawer-item" key={`${line.id}-${line.color}`}><Photo src={product.image} alt={product.name}/><div><strong>{product.name}</strong><small>{line.color}</small><span>{money(product.price)}</span><div className="drawer-qty"><button aria-label="Decrease" onClick={() => changeQty(line.id, line.color, -1)}><Icon name="minus" size={14}/></button>{line.qty}<button aria-label="Increase" onClick={() => changeQty(line.id, line.color, 1)}><Icon name="plus" size={14}/></button></div></div><button className="remove-item" aria-label="Remove item" onClick={() => void setCartQuantity(line.id, line.color, 0)}><Icon name="trash" size={17}/></button></div>)}</div><div className="drawer-bottom"><div><span>Subtotal</span><strong>{money(subtotal)}</strong></div><p>{shipping ? `Delivery: ${money(shipping)}` : 'Complimentary delivery unlocked'}</p><button className="btn btn-dark" onClick={() => go('checkout')}>Continue to checkout <Icon name="arrow" size={18}/></button><button className="drawer-continue" onClick={() => setDrawer(false)}>Continue shopping</button></div></> : <div className="drawer-empty"><Icon name="bag" size={32}/><h3>Your bag is waiting.</h3><p>A few good choices are all it takes.</p><button className="btn btn-dark" onClick={() => shop()}>Explore products <Icon name="arrow" size={17}/></button></div>}</aside></div>}
     {notice && <div className="toast" role="status"><Icon name="check" size={17}/>{notice}<button aria-label="Dismiss notification" onClick={() => setNotice('')}><Icon name="x" size={17}/></button></div>}

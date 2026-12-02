@@ -82,6 +82,41 @@ public class ProductsController : ControllerBase
         );
     }
 
+    // ADMIN ONLY: PUT /api/products/1  (edit every field of a product)
+    [Authorize(Roles = "Admin")]
+    [HttpPut("{id:int}")]
+    public async Task<ActionResult<Product>> UpdateProduct(
+        int id,
+        [FromBody] CreateProductRequest request)
+    {
+        if (string.IsNullOrWhiteSpace(request.Name) ||
+            string.IsNullOrWhiteSpace(request.Category))
+        {
+            return BadRequest("Name and category are required.");
+        }
+
+        var product = await _context.Products.FindAsync(id);
+        if (product is null)
+            return NotFound("Product not found.");
+
+        product.Name = request.Name.Trim();
+        product.Category = request.Category.Trim();
+        product.Tagline = request.Tagline.Trim();
+        product.Price = request.Price;
+        product.OldPrice = request.OldPrice;
+        product.Badge = string.IsNullOrWhiteSpace(request.Badge) ? null : request.Badge.Trim();
+        product.Stock = request.Stock;
+        product.Rating = request.Rating;
+        product.Description = request.Description.Trim();
+        product.Compatibility = request.Compatibility.Trim();
+        // The picture is changed through upload-image; keep it unless a new URL is sent.
+        if (!string.IsNullOrWhiteSpace(request.ImageUrl))
+            product.ImageUrl = request.ImageUrl.Trim();
+
+        await _context.SaveChangesAsync();
+        return Ok(product);
+    }
+
     // ADMIN ONLY: PUT /api/products/1/inventory
     [Authorize(Roles = "Admin")]
     [HttpPut("{id:int}/inventory")]

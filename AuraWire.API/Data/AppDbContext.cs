@@ -13,6 +13,7 @@ public class AppDbContext : IdentityDbContext<ApplicationUser>
     public DbSet<WishlistEntry> WishlistEntries => Set<WishlistEntry>();
     public DbSet<CustomerOrder> CustomerOrders => Set<CustomerOrder>();
     public DbSet<CustomerOrderLine> CustomerOrderLines => Set<CustomerOrderLine>();
+    public DbSet<NewsletterSubscriber> NewsletterSubscribers => Set<NewsletterSubscriber>();
 
     protected override void OnModelCreating(ModelBuilder builder)
     {
@@ -40,5 +41,8 @@ public class AppDbContext : IdentityDbContext<ApplicationUser>
 
         builder.Entity<CustomerOrder>()
             .HasIndex(x => new { x.UserId, x.CreatedAtUtc });
+
+        builder.Entity<NewsletterSubscriber>()
+            .HasIndex(x => x.Email).IsUnique();
     }
 }

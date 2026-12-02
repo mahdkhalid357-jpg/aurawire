@@ -20,6 +20,44 @@ public class GuestOrdersController : ControllerBase
         _db = db;
     }
 
+    // GET /api/orders/guest/track?orderId=12&phone=03001234567
+    // Anyone can track an order with its number and the phone number used at checkout.
+    [HttpGet("track")]
+    public async Task<IActionResult> TrackOrder([FromQuery] int orderId, [FromQuery] string? phone)
+    {
+        var digits = OnlyDigits(phone);
+        if (orderId <= 0 || digits.Length < 7)
+            return BadRequest("Enter your order number and phone number.");
+
+        var order = await _db.CustomerOrders.AsNoTracking()
+            .Include(o => o.Items)
+            .FirstOrDefaultAsync(o => o.Id == orderId);
+
+        // Same message for "no such order" and "wrong phone" so order details stay private.
+        if (order is null || OnlyDigits(order.Phone) != digits)
+            return NotFound("We couldn't find an order with those details.");
+
+        return Ok(new
+        {
+            order.Id,
+            order.CustomerName,
+            order.Phone,
+            order.Address,
+            order.City,
+            order.PaymentMethod,
+            order.Total,
+            order.Status,
+            order.CreatedAtUtc,
+            Items = order.Items.Select(i => new
+            {
+                i.ProductId, i.ProductName, i.Color, i.Quantity, i.UnitPrice
+            }).ToList()
+        });
+    }
+
+    private static string OnlyDigits(string? value) =>
+        new((value ?? "").Where(char.IsDigit).ToArray());
+
     // POST /api/orders/guest
     [HttpPost]
     public async Task<IActionResult> PlaceGuestOrder(
@@ -89,7 +127,7 @@ public class GuestOrdersController : ControllerBase
         await using var transaction =
             await _db.Database.BeginTransactionAsync();
 
-        // Fetch real products from SQL Server.
+        // Fetch real products from the database.
         var products = await _db.Products
             .AsNoTracking()
             .Where(p => productIds.Contains(p.Id))
