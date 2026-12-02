@@ -28,11 +28,18 @@ public static class SeedData
     // so the values in Railway always work (changing them + redeploying resets the login).
     private static async Task SeedAdminAsync(IServiceProvider services, IConfiguration config)
     {
-        var email = config["ADMIN_EMAIL"]?.Trim().Trim('"');
-        var password = config["ADMIN_PASSWORD"]?.Trim().Trim('"');
+        var email = ReadSetting(config, "ADMIN_EMAIL");
+        var password = ReadSetting(config, "ADMIN_PASSWORD");
         if (string.IsNullOrWhiteSpace(email) || string.IsNullOrWhiteSpace(password))
         {
-            Console.WriteLine("Admin seed skipped: ADMIN_EMAIL or ADMIN_PASSWORD is not set.");
+            // Show which variable names the server can see (names only, never values) to help fix typos.
+            var seen = Environment.GetEnvironmentVariables().Keys.Cast<string>()
+                .Where(k => k.Contains("ADMIN", StringComparison.OrdinalIgnoreCase))
+                .Select(k => $"'{k}'");
+            Console.WriteLine("Admin seed skipped: " +
+                (string.IsNullOrWhiteSpace(email) ? "ADMIN_EMAIL is missing or empty. " : "") +
+                (string.IsNullOrWhiteSpace(password) ? "ADMIN_PASSWORD is missing or empty. " : "") +
+                "Variables containing ADMIN: " + string.Join(", ", seen));
             return;
         }
 
@@ -76,6 +83,24 @@ public static class SeedData
 
         if (!await users.IsInRoleAsync(user, "Admin"))
             await users.AddToRoleAsync(user, "Admin");
+    }
+
+    // Reads a setting, also accepting variable names with stray spaces or different letter case.
+    private static string? ReadSetting(IConfiguration config, string name)
+    {
+        var value = config[name];
+        if (string.IsNullOrWhiteSpace(value))
+        {
+            foreach (System.Collections.DictionaryEntry entry in Environment.GetEnvironmentVariables())
+            {
+                if (string.Equals(((string)entry.Key).Trim(), name, StringComparison.OrdinalIgnoreCase))
+                {
+                    value = entry.Value as string;
+                    break;
+                }
+            }
+        }
+        return value?.Trim().Trim('"', '\'').Trim();
     }
 
     private static string Photo(string id) =>
